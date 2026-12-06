@@ -1,0 +1,129 @@
+import path from "node:path";
+import {
+  DEFAULT_MARKET_LIST_QUOTE_ASSETS,
+  DEFAULT_QUOTE_ASSETS,
+  NETWORKS,
+  type Network,
+} from "./constants.ts";
+
+/**
+ * All settings come from environment variables (prefix MB_), so the same image
+ * runs everywhere. `monapablock config` prints the effective values.
+ */
+export interface Config {
+  network: Network;
+  dataDir: string;
+  dbPath: string;
+  logLevel: string;
+
+  /** counterparty-core (v11) API, e.g. http://127.0.0.1:4000 (no trailing slash). */
+  coreUrl: string;
+  /** Optional ZMQ publisher of counterparty-core, used only as a wake-up signal. */
+  coreZmqUrl: string | null;
+  /** Poll interval (ms) when no ZMQ signal is available. */
+  pollIntervalMs: number;
+
+  host: string;
+  port: number;
+  workers: number;
+  /** Trust X-Forwarded-For from a reverse proxy (Caddy). */
+  trustProxy: boolean;
+  /** Paths that accept counterblock JSON-RPC requests. */
+  rpcPaths: string[];
+  corsAllowOrigin: string | null;
+
+  quoteAssets: string[];
+  marketListQuoteAssets: string[];
+
+  /** UTXO source for the Esplora adapter (indexd REST). */
+  indexdUrl: string | null;
+  /** Monacoin Core RPC for data that core does not expose, e.g. http://user:pass@127.0.0.1:9402 */
+  backendRpcUrl: string | null;
+  /** IPFS (kubo) HTTP API for extended asset info, e.g. http://127.0.0.1:5001 */
+  ipfsApiUrl: string | null;
+}
+
+const DEFAULT_PORTS: Record<Network, number> = { mainnet: 4100, testnet4: 14100, regtest: 24100 };
+
+type Env = Record<string, string | undefined>;
+
+function str(env: Env, key: string, fallback: string): string {
+  const v = env[key];
+  return v === undefined || v === "" ? fallback : v;
+}
+
+function optStr(env: Env, key: string): string | null {
+  const v = env[key];
+  return v === undefined || v === "" ? null : v.replace(/\/+$/, "");
+}
+
+function int(env: Env, key: string, fallback: number): number {
+  const v = env[key];
+  if (v === undefined || v === "") return fallback;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0) throw new Error(`${key} must be a non-negative integer: ${v}`);
+  return n;
+}
+
+function bool(env: Env, key: string, fallback: boolean): boolean {
+  const v = env[key];
+  if (v === undefined || v === "") return fallback;
+  if (/^(1|true|yes|on)$/i.test(v)) return true;
+  if (/^(0|false|no|off)$/i.test(v)) return false;
+  throw new Error(`${key} must be a boolean: ${v}`);
+}
+
+function list(env: Env, key: string, fallback: readonly string[]): string[] {
+  const v = env[key];
+  if (v === undefined || v === "") return [...fallback];
+  return v
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s !== "");
+}
+
+export function loadConfig(env: Env = process.env): Config {
+  const network = str(env, "MB_NETWORK", "mainnet");
+  if (!(NETWORKS as readonly string[]).includes(network)) {
+    throw new Error(`MB_NETWORK must be one of ${NETWORKS.join(", ")}: ${network}`);
+  }
+  const net = network as Network;
+  const dataDir = path.resolve(str(env, "MB_DATA_DIR", "./data"));
+  const suffix = net === "mainnet" ? "" : `.${net}`;
+  const coreUrl = optStr(env, "MB_CORE_URL") ?? "http://127.0.0.1:4000";
+
+  return {
+    network: net,
+    dataDir,
+    dbPath: path.join(dataDir, `monapablock${suffix}.db`),
+    logLevel: str(env, "MB_LOG_LEVEL", "info"),
+    coreUrl,
+    coreZmqUrl: optStr(env, "MB_CORE_ZMQ_URL"),
+    pollIntervalMs: int(env, "MB_POLL_INTERVAL_MS", 3000),
+    host: str(env, "MB_HOST", "127.0.0.1"),
+    port: int(env, "MB_PORT", DEFAULT_PORTS[net]),
+    workers: Math.max(1, int(env, "MB_WORKERS", 1)),
+    trustProxy: bool(env, "MB_TRUST_PROXY", false),
+    rpcPaths: list(env, "MB_RPC_PATHS", ["/", "/api/", "/_api", "/_api/"]),
+    corsAllowOrigin: optStr(env, "MB_CORS_ALLOW_ORIGIN") ?? "*",
+    quoteAssets: list(env, "MB_QUOTE_ASSETS", DEFAULT_QUOTE_ASSETS),
+    marketListQuoteAssets: list(
+      env,
+      "MB_MARKET_LIST_QUOTE_ASSETS",
+      DEFAULT_MARKET_LIST_QUOTE_ASSETS,
+    ),
+    indexdUrl: optStr(env, "MB_INDEXD_URL"),
+    backendRpcUrl: optStr(env, "MB_BACKEND_RPC_URL"),
+    ipfsApiUrl: optStr(env, "MB_IPFS_API_URL"),
+  };
+}
+
+/** Config with secrets masked, for logs and `monapablock config`. */
+export function redactConfig(config: Config): Config {
+  const mask = (u: string | null) => (u === null ? null : u.replace(/\/\/[^@/]*@/, "//***@"));
+  return {
+    ...config,
+    backendRpcUrl: mask(config.backendRpcUrl),
+    coreUrl: mask(config.coreUrl) ?? "",
+  };
+}
