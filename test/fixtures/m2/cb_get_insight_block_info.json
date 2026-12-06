@@ -1,0 +1,1 @@
+{"jsonrpc": "2.0", "error": {"message": "Server error", "data": {"message": "module 'counterblock.lib.blockchain' has no attribute 'getBlockInfo'", "args": ["module 'counterblock.lib.blockchain' has no attribute 'getBlockInfo'"], "type": "AttributeError"}, "code": -32000}, "id": 1}

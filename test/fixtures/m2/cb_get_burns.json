@@ -1,0 +1,1 @@
+{"jsonrpc": "2.0", "error": {"message": "Server error", "data": {"message": "address or block must be set.", "args": ["address or block must be set."], "type": "Exception"}, "code": -32000}, "id": 1}

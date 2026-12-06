@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "includes": ["**", "!web/dist", "!data"]
+    "includes": ["**", "!web/dist", "!data", "!test/fixtures"]
   },
   "formatter": {
     "enabled": true,

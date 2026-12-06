@@ -1,0 +1,61 @@
+name	http	seconds	path	body
+v2_root	200	0.001064	/v2/	
+v2_healthz	200	0.001575	/v2/healthz	
+v2_blocks_last	200	0.001302	/v2/blocks/last	
+v2_addr_balances	200	0.003319	/v2/addresses/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/balances?verbose=true&limit=5	
+v2_addrs_balances	200	0.003806	/v2/addresses/balances?addresses=MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi&verbose=true&limit=5	
+v2_addr_txs	200	0.004137	/v2/addresses/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/transactions?verbose=true&limit=5	
+v2_addr_orders	200	0.002355	/v2/addresses/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/orders?status=open&verbose=true&limit=5	
+v2_asset	200	0.001809	/v2/assets/REALCOIN?verbose=true	
+v2_asset_issuances	200	0.027098	/v2/assets/REALCOIN/issuances?verbose=true&limit=5	
+v2_assets	200	0.002468	/v2/assets?verbose=true&limit=3	
+v2_orders_open	200	0.002194	/v2/orders?status=open&verbose=true&limit=3	
+v2_orders_pair	200	0.002686	/v2/orders/XMP/MONA?status=open&verbose=true&limit=5	
+v2_orders_pair_m	200	0.008763	/v2/orders/XMP/MONA/matches?verbose=true&limit=3	
+v2_burns	200	0.001830	/v2/burns?verbose=true&limit=3	
+v2_dispenses	200	0.003238	/v2/dispenses?verbose=true&limit=3	
+v2_events	200	0.001416	/v2/events?limit=3	
+v2_mempool_events	200	0.001973	/v2/mempool/events?limit=3	
+v2_tx	200	0.002420	/v2/transactions/56a9cf4d73003457ddcc777eb7e33c6ad6a45675391e151c6be19d98d55e21f0?verbose=true	
+v2_btc_tx	200	0.001541	/v2/bitcoin/transactions/56a9cf4d73003457ddcc777eb7e33c6ad6a45675391e151c6be19d98d55e21f0?verbose=true	
+v2_btc_tx_plain	200	0.001850	/v2/bitcoin/transactions/56a9cf4d73003457ddcc777eb7e33c6ad6a45675391e151c6be19d98d55e21f0	
+v2_btc_fee	200	0.003233	/v2/bitcoin/estimatesmartfee	
+v2_btc_mempoolinfo	200	0.002282	/v2/bitcoin/getmempoolinfo	
+v2_btc_utxos	400	0.001186	/v2/bitcoin/addresses/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/utxos	
+v2_bad_route	404	0.000995	/v2/no_such_route	
+ix_status	200	0.010175	/status	
+ix_utxos	200	0.033628	/a/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/utxos	
+ix_txs	200	0.111852	/a/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/txs	
+ix_txs_page	200	0.118992	/a/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/txs?verbose=1&page=1&per_page=3	
+ix_txos	200	0.027862	/a/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/txos	
+ix_pubkey	404	0.004590	/a/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/pubkey	
+ix_balance	200	0.017634	/a/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/balance	
+cb_status_get	200	0.189768	/_api	
+cb_is_ready	200	0.519910	/_api	{"jsonrpc":"2.0","id":1,"method":"is_ready","params":{}}
+cb_get_chain_block_height	200	0.218464	/_api	{"jsonrpc":"2.0","id":1,"method":"get_chain_block_height","params":{}}
+cb_get_insight_block_info	200	0.131078	/_api	{"jsonrpc":"2.0","id":1,"method":"get_insight_block_info","params":{"block_hash":"65d471cef7c915996b91b66c37b48c3dd64b073808c1e4164c433af8e6331ab5"}}
+cb_get_optimal_fee_per_kb	200	0.250702	/_api	{"jsonrpc":"2.0","id":1,"method":"get_optimal_fee_per_kb","params":{}}
+cb_get_chain_txns_status	200	0.080075	/_api	{"jsonrpc":"2.0","id":1,"method":"get_chain_txns_status","params":{"txn_hashes":["56a9cf4d73003457ddcc777eb7e33c6ad6a45675391e151c6be19d98d55e21f0"]}}
+cb_get_script_pub_key	200	0.225266	/_api	{"jsonrpc":"2.0","id":1,"method":"get_script_pub_key","params":{"tx_hash":"56a9cf4d73003457ddcc777eb7e33c6ad6a45675391e151c6be19d98d55e21f0","vout_index":0}}
+cb_get_chain_address_info	200	2.073763	/_api	{"jsonrpc":"2.0","id":1,"method":"get_chain_address_info","params":{"addresses":["MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi"],"with_uxtos":true,"with_last_txn_hashes":4}}
+cb_get_pubkey_for_address	200	0.341928	/_api	{"jsonrpc":"2.0","id":1,"method":"get_pubkey_for_address","params":{"address":"MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi"}}
+cb_get_normalized_balances	200	1.857749	/_api	{"jsonrpc":"2.0","id":1,"method":"get_normalized_balances","params":{"addresses":["MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi"]}}
+cb_get_escrowed_balances	200	1.419653	/_api	{"jsonrpc":"2.0","id":1,"method":"get_escrowed_balances","params":{"addresses":["MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi"]}}
+cb_get_owned_assets	200	0.566890	/_api	{"jsonrpc":"2.0","id":1,"method":"get_owned_assets","params":{"addresses":["MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi"]}}
+cb_get_raw_transactions	200	36.192195	/_api	{"jsonrpc":"2.0","id":1,"method":"get_raw_transactions","params":{"address":"MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi","limit":5}}
+cb_get_burns	200	0.111108	/_api	{"jsonrpc":"2.0","id":1,"method":"get_burns","params":{"limit":3}}
+cb_get_dispenses	200	0.635707	/_api	{"jsonrpc":"2.0","id":1,"method":"get_dispenses","params":{"limit":3}}
+cb_get_assets_info	200	10.537717	/_api	{"jsonrpc":"2.0","id":1,"method":"get_assets_info","params":{"assetsList":["REALCOIN","XMP"]}}
+cb_get_asset_history	200	0.284662	/_api	{"jsonrpc":"2.0","id":1,"method":"get_asset_history","params":{"asset":"REALCOIN"}}
+cb_get_last_n_messages	200	1.278573	/_api	{"jsonrpc":"2.0","id":1,"method":"get_last_n_messages","params":{"count":5}}
+cb_get_messagefeed_messages_by_index	200	0.172143	/_api	{"jsonrpc":"2.0","id":1,"method":"get_messagefeed_messages_by_index","params":{"message_indexes":[4949571]}}
+cb_proxy_to_counterpartyd	200	0.079454	/_api	{"jsonrpc":"2.0","id":1,"method":"proxy_to_counterpartyd","params":{"method":"get_running_info","params":{}}}
+cb_get_trade_history	200	0.247896	/_api	{"jsonrpc":"2.0","id":1,"method":"get_trade_history","params":{"asset1":"XMP","asset2":"MONA","limit":5}}
+cb_get_market_trades	200	1.094703	/_api	{"jsonrpc":"2.0","id":1,"method":"get_market_trades","params":{"asset1":"XMP","asset2":"MONA","limit":5}}
+cb_get_market_orders	200	0.158556	/_api	{"jsonrpc":"2.0","id":1,"method":"get_market_orders","params":{"asset1":"XMP","asset2":"MONA"}}
+cb_get_order_book_simple	200	0.259618	/_api	{"jsonrpc":"2.0","id":1,"method":"get_order_book_simple","params":{"asset1":"XMP","asset2":"MONA"}}
+cb_get_order_book_buysell	200	0.317481	/_api	{"jsonrpc":"2.0","id":1,"method":"get_order_book_buysell","params":{"buy_asset":"XMP","sell_asset":"MONA"}}
+cb_get_preferences	200	0.128613	/_api	{"jsonrpc":"2.0","id":1,"method":"get_preferences","params":{"wallet_id":"x"}}
+cb_no_such_method	200	0.265554	/_api	{"jsonrpc":"2.0","id":1,"method":"no_such_method","params":{}}
+cb_err_array_params	200	0.304684	/_api	{"jsonrpc":"2.0","id":1,"method":"is_ready","params":[]}
+cb_err_no_id	200	0.181451	/_api	{"jsonrpc":"2.0","method":"is_ready","params":{}}
