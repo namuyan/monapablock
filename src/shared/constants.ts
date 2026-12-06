@@ -26,3 +26,10 @@ export const DEFAULT_MARKET_LIST_QUOTE_ASSETS: readonly string[] = [XCP, XBTC, B
 
 export const NETWORKS = ["mainnet", "testnet4", "regtest"] as const;
 export type Network = (typeof NETWORKS)[number];
+
+/** First block parsed by counterparty-core (Monaparty: config.BLOCK_FIRST_*). */
+export const DEFAULT_START_BLOCK: Readonly<Record<Network, number>> = {
+  mainnet: 1_158_585,
+  testnet4: 79_400,
+  regtest: 101,
+};

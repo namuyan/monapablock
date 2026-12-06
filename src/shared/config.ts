@@ -2,6 +2,7 @@ import path from "node:path";
 import {
   DEFAULT_MARKET_LIST_QUOTE_ASSETS,
   DEFAULT_QUOTE_ASSETS,
+  DEFAULT_START_BLOCK,
   NETWORKS,
   type Network,
 } from "./constants.ts";
@@ -22,6 +23,10 @@ export interface Config {
   coreZmqUrl: string | null;
   /** Poll interval (ms) when no ZMQ signal is available. */
   pollIntervalMs: number;
+  /** Height of the first block to index when the database is empty. */
+  startBlock: number;
+  /** Deepest automatic rollback on a reorganization; deeper ones need `reindex`. */
+  maxReorgDepth: number;
 
   host: string;
   port: number;
@@ -100,6 +105,8 @@ export function loadConfig(env: Env = process.env): Config {
     coreUrl,
     coreZmqUrl: optStr(env, "MB_CORE_ZMQ_URL"),
     pollIntervalMs: int(env, "MB_POLL_INTERVAL_MS", 3000),
+    startBlock: int(env, "MB_START_BLOCK", DEFAULT_START_BLOCK[net]),
+    maxReorgDepth: int(env, "MB_MAX_REORG_DEPTH", 100),
     host: str(env, "MB_HOST", "127.0.0.1"),
     port: int(env, "MB_PORT", DEFAULT_PORTS[net]),
     workers: Math.max(1, int(env, "MB_WORKERS", 1)),

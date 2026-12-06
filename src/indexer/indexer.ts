@@ -1,0 +1,212 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { type CoreBlock, type CoreClient, CoreError } from "../core-client/client.ts";
+import type { Config } from "../shared/config.ts";
+import type { Logger } from "../shared/log.ts";
+import { applyBlock, seedNativeAssets } from "./apply.ts";
+import { type Db, getMeta, getStoredBlock, lastBlock, rollbackTo, setMeta } from "./db.ts";
+
+export type IndexerConfig = Pick<
+  Config,
+  "network" | "pollIntervalMs" | "startBlock" | "maxReorgDepth"
+>;
+
+export class IndexerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "IndexerError";
+  }
+}
+
+export type StepResult = "indexed" | "rolled_back" | "caught_up";
+
+/**
+ * Follows counterparty-core block by block:
+ *   - each block and its events are written in one transaction (idempotent),
+ *   - a block whose previous_block_hash does not match the stored tip triggers a
+ *     rollback to the last common block (reorg, or core's own rollback),
+ *   - when caught up it polls core every pollIntervalMs.
+ */
+export class Indexer {
+  private readonly db: Db;
+  private readonly core: CoreClient;
+  private readonly log: Logger;
+  private readonly cfg: IndexerConfig;
+  private coreHeight: number | null = null;
+
+  constructor(db: Db, core: CoreClient, log: Logger, cfg: IndexerConfig) {
+    this.db = db;
+    this.core = core;
+    this.log = log;
+    this.cfg = cfg;
+  }
+
+  /** Check the network, seed the native assets, verify the stored tip against core. */
+  async init(): Promise<void> {
+    const info = await this.core.getInfo();
+    if (info.network !== this.cfg.network) {
+      throw new IndexerError(
+        `counterparty-core runs on ${info.network || "?"} but MB_NETWORK is ${this.cfg.network}`,
+      );
+    }
+    const stored = getMeta(this.db, "network");
+    if (stored === null) {
+      this.db.transaction(() => {
+        setMeta(this.db, "network", this.cfg.network);
+        seedNativeAssets(this.db);
+      })();
+    } else if (stored !== this.cfg.network) {
+      throw new IndexerError(`database is for ${stored}, not ${this.cfg.network}`);
+    }
+    this.coreHeight = info.counterparty_height;
+    await this.verifyTipEvents();
+  }
+
+  /**
+   * core renumbers event_index when it reparses or rolls back without a hash
+   * change. message_index (= event_index) would then be stale: detect it on the
+   * stored tip and ask for a reindex.
+   */
+  private async verifyTipEvents(): Promise<void> {
+    const tip = lastBlock(this.db);
+    if (tip === null) return;
+    const core = await this.core.getBlock(tip.block_index);
+    if (core === null || core.block_hash !== tip.block_hash) return; // handled as a reorg by step()
+    const events = await this.core.getBlockEvents(tip.block_index);
+    const first = events[0]?.event_index ?? null;
+    const last = events.at(-1)?.event_index ?? null;
+    if (
+      events.length !== tip.event_count ||
+      first !== tip.first_event_index ||
+      last !== tip.last_event_index
+    ) {
+      throw new IndexerError(
+        `event_index of block ${tip.block_index} changed in counterparty-core (reparsed?). ` +
+          "Run `monapablock reindex <height>` from before the reparse.",
+      );
+    }
+  }
+
+  /** Index at most one block. */
+  async step(): Promise<StepResult> {
+    const tip = lastBlock(this.db);
+    const next = tip === null ? this.cfg.startBlock : tip.block_index + 1;
+
+    if (this.coreHeight === null || next > this.coreHeight) {
+      this.coreHeight = (await this.core.getInfo()).counterparty_height;
+      if (this.coreHeight === null || next > this.coreHeight) {
+        // nothing new; still detect a reorg that shortened core's chain below our tip
+        if (tip !== null && this.coreHeight !== null && tip.block_index > this.coreHeight) {
+          return (await this.handleReorg(tip.block_index)) ? "rolled_back" : "caught_up";
+        }
+        return "caught_up";
+      }
+    }
+
+    const block = await this.core.getBlock(next);
+    if (block === null) {
+      if (tip === null) {
+        throw new IndexerError(`block ${next} (MB_START_BLOCK) is not in counterparty-core`);
+      }
+      this.coreHeight = null;
+      return "caught_up";
+    }
+
+    if (
+      tip !== null &&
+      block.previous_block_hash !== null &&
+      block.previous_block_hash !== tip.block_hash
+    ) {
+      if (!(await this.handleReorg(tip.block_index))) {
+        throw new IndexerError(
+          `block ${next} does not extend block ${tip.block_index}, but core still has that block`,
+        );
+      }
+      return "rolled_back";
+    }
+
+    const events = await this.core.getBlockEvents(next);
+    this.write(block, events);
+    return "indexed";
+  }
+
+  private write(block: CoreBlock, events: Awaited<ReturnType<CoreClient["getBlockEvents"]>>): void {
+    for (const e of events) {
+      if (e.block_index !== undefined && e.block_index !== block.block_index) {
+        throw new IndexerError(
+          `event ${e.event_index} belongs to block ${e.block_index}, not ${block.block_index}`,
+        );
+      }
+    }
+    const stats = this.db.transaction(() => {
+      const s = applyBlock(this.db, block, events);
+      setMeta(this.db, "last_block", String(block.block_index));
+      return s;
+    })();
+    this.log.debug({ block: block.block_index, ...stats }, "indexed block");
+  }
+
+  /** Walk back from `from` to the highest block whose hash matches core, and roll back to it. */
+  private async handleReorg(from: number): Promise<boolean> {
+    const floor = Math.max(this.cfg.startBlock - 1, from - this.cfg.maxReorgDepth);
+    for (let h = from; h > floor; h--) {
+      const stored = getStoredBlock(this.db, h);
+      if (stored === null) continue;
+      const core = await this.core.getBlock(h);
+      if (core !== null && core.block_hash === stored.block_hash) {
+        if (h === from) return false;
+        const deleted = rollbackTo(this.db, h);
+        this.log.warn({ from, to: h, deleted }, "chain reorganization: rolled back");
+        this.coreHeight = null;
+        return true;
+      }
+    }
+    if (floor <= this.cfg.startBlock - 1) {
+      rollbackTo(this.db, this.cfg.startBlock - 1);
+      this.log.warn({ from }, "chain reorganization below the first block: index emptied");
+      this.coreHeight = null;
+      return true;
+    }
+    throw new IndexerError(
+      `reorganization deeper than MB_MAX_REORG_DEPTH (${this.cfg.maxReorgDepth}) at ${from}; run \`monapablock reindex <height>\``,
+    );
+  }
+
+  /** Run until the signal aborts. Transient core errors are retried with backoff. */
+  async run(signal: AbortSignal): Promise<void> {
+    await this.init();
+    let backoff = 1000;
+    let indexed = 0;
+    let since = Date.now();
+    while (!signal.aborted) {
+      try {
+        const r = await this.step();
+        backoff = 1000;
+        if (r === "indexed") {
+          indexed++;
+          if (Date.now() - since >= 10_000) {
+            const tip = lastBlock(this.db);
+            this.log.info(
+              {
+                height: tip?.block_index,
+                core: this.coreHeight,
+                blocksPerSec: +(indexed / ((Date.now() - since) / 1000)).toFixed(1),
+              },
+              "indexing",
+            );
+            indexed = 0;
+            since = Date.now();
+          }
+        } else if (r === "caught_up") {
+          await sleep(this.cfg.pollIntervalMs, undefined, { signal }).catch(() => {});
+        }
+      } catch (e) {
+        if (e instanceof IndexerError) throw e;
+        if (!(e instanceof CoreError)) throw e;
+        this.log.warn({ err: e.message, retryInMs: backoff }, "counterparty-core request failed");
+        await sleep(backoff, undefined, { signal }).catch(() => {});
+        backoff = Math.min(backoff * 2, 60_000);
+        this.coreHeight = null;
+      }
+    }
+  }
+}

@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { CoreClient } from "./core-client/client.ts";
+import { getMeta, lastBlock, openDb, rollbackTo, SCHEMA_VERSION } from "./indexer/db.ts";
+import { Indexer, IndexerError } from "./indexer/indexer.ts";
 import { loadConfig, redactConfig } from "./shared/config.ts";
 import { stringifyJson } from "./shared/json.ts";
+import { createLogger } from "./shared/log.ts";
 
 const USAGE = `usage: monapablock <command>
 
 commands:
-  index     follow counterparty-core and build the aggregate database
-  serve     serve the counterblock-compatible API, the /v2 proxy, Esplora and the UI
-  config    print the effective configuration (secrets masked)
-  version   print the version
+  index             follow counterparty-core and build the aggregate database
+  reindex [height]  delete indexed data above <height> (everything if omitted); \`index\` rebuilds it
+  status            print the indexed height and schema version
+  serve             serve the counterblock-compatible API, the /v2 proxy, Esplora and the UI
+  config            print the effective configuration (secrets masked)
+  version           print the version
 
 settings are read from MB_* environment variables (see README.md)`;
 
@@ -21,8 +27,76 @@ function version(): string {
   return pkg.version;
 }
 
+async function index(): Promise<number> {
+  const config = loadConfig();
+  const log = createLogger(config.logLevel, "indexer");
+  const db = openDb(config.dbPath);
+  const core = new CoreClient(config.coreUrl);
+  const indexer = new Indexer(db, core, log, config);
+  const ac = new AbortController();
+  const stop = () => {
+    log.info("stopping");
+    ac.abort();
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  log.info({ config: redactConfig(config), version: version() }, "starting indexer");
+  try {
+    await indexer.run(ac.signal);
+    return 0;
+  } catch (e) {
+    log.error(
+      { err: (e as Error).message },
+      e instanceof IndexerError ? "indexer stopped" : "indexer crashed",
+    );
+    return 1;
+  } finally {
+    db.close();
+  }
+}
+
+function reindex(arg: string | undefined): number {
+  const config = loadConfig();
+  const height = arg === undefined ? config.startBlock - 1 : Number(arg);
+  if (!Number.isInteger(height) || height < -1) {
+    console.error(`invalid height: ${arg}`);
+    return 1;
+  }
+  const db = openDb(config.dbPath);
+  try {
+    const deleted = rollbackTo(db, height);
+    console.log(
+      `deleted ${deleted} rows above block ${height}; run \`monapablock index\` to rebuild`,
+    );
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
+function status(): number {
+  const config = loadConfig();
+  const db = openDb(config.dbPath);
+  try {
+    const tip = lastBlock(db);
+    console.log(
+      stringifyJson({
+        network: getMeta(db, "network"),
+        db: config.dbPath,
+        schema_version: SCHEMA_VERSION,
+        last_block: tip?.block_index ?? null,
+        last_block_hash: tip?.block_hash ?? null,
+        last_block_time: tip?.block_time ?? null,
+      }),
+    );
+    return 0;
+  } finally {
+    db.close();
+  }
+}
+
 export async function main(argv: string[]): Promise<number> {
-  const [command] = argv;
+  const [command, arg] = argv;
   switch (command) {
     case "version":
       console.log(version());
@@ -31,8 +105,13 @@ export async function main(argv: string[]): Promise<number> {
       console.log(stringifyJson(redactConfig(loadConfig())));
       return 0;
     case "index":
+      return index();
+    case "reindex":
+      return reindex(arg);
+    case "status":
+      return status();
     case "serve":
-      console.error(`monapablock ${command}: not implemented yet`);
+      console.error("monapablock serve: not implemented yet");
       return 2;
     default:
       console.error(USAGE);

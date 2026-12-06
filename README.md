@@ -28,11 +28,17 @@ a small read-only web UI. Work in progress.
 npm ci
 npm run check            # 型検査・lint・テスト
 node src/cli.ts config   # 設定の確認
-node src/cli.ts index    # 取り込み（実装中）
-node src/cli.ts serve    # API（実装中）
+node src/cli.ts index            # core から取り込む（Ctrl+C で止める。続きから再開）
+node src/cli.ts status           # 取り込んだ高さ
+node src/cli.ts reindex [高さ]   # その高さより上を消す（省略で全部）。続きは index で作り直す
+node src/cli.ts serve            # API（実装中）
 ```
 
 Docker: `docker build -t monapablock .` → `docker run -v <dir>:/data -e MB_CORE_URL=... monapablock index`（`serve` も同じイメージ）。
+
+開発とテストは Linux・Windows・macOS で動きます（CI は Ubuntu と Windows、Node 22・24）。運用は Linux（Docker）を想定しています。
+
+core 自体を reparse・rollback したとき（ブロックのハッシュは同じで event_index が振り直される）は、`index` の起動時に検出して止まります。表示される高さで `reindex` してください。
 
 ## 設定（環境変数）
 
