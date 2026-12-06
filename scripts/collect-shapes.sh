@@ -7,7 +7,8 @@
 set -u
 
 CORE="${CORE:-http://127.0.0.1:5030}"          # core v11 API v2 (--api-port)
-CORE_RPC="${CORE_RPC:-http://127.0.0.1:5130}"  # core v11 API v1 JSON-RPC (--rpc-port)
+CORE_RPC="${CORE_RPC:-http://127.0.0.1:5130}"  # core v11 API v1 JSON-RPC (--rpc-port; only with --enable-api-v1)
+CORE_RPC_AUTH="${CORE_RPC_AUTH:-}"             # user:password when core has --rpc-password
 CB="${CB:-http://127.0.0.1:4100/api/}"          # counterblock v9 JSON-RPC
 INDEXD="${INDEXD:-http://127.0.0.1:8432}"       # indexd REST
 ADDR="${ADDR:?set ADDR to an address with many txs and some assets}"
@@ -24,8 +25,9 @@ get() { # name url
   [ -s "$OUT/$1.err" ] || rm -f "$OUT/$1.err"
 }
 post() { # name url body
-  local code
-  code=$(curl -sS -m 60 -o "$OUT/$1.json" -w '%{http_code}\t%{time_total}' \
+  local code auth=()
+  [ -n "${CORE_RPC_AUTH:-}" ] && [[ "$2" == "$CORE_RPC"* ]] && auth=(-u "$CORE_RPC_AUTH")
+  code=$(curl -sS -m 60 "${auth[@]}" -o "$OUT/$1.json" -w '%{http_code}\t%{time_total}' \
     -H 'Content-Type: application/json' -d "$3" "$2" 2>"$OUT/$1.err")
   printf '%s\t%s\t%s\t%s\n' "$1" "$code" "$2" "$3" >> "$OUT/_index.tsv"
   [ -s "$OUT/$1.err" ] || rm -f "$OUT/$1.err"

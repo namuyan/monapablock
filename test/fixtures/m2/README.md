@@ -18,7 +18,8 @@
 
 ### core（v11）
 
-1. **v1（JSON-RPC）は API のポートでは受けない**。`/v1/`・`/api/` を API のポート（mainnet 5030）に送ると 404。v1 は `--rpc-port`（fork の既定 mainnet 5130、testnet4 15130）で受ける。`proxy_to_counterpartyd` の転送先は API v2 とは別の URL として設定する。
+1. **v1（JSON-RPC）は既定で無効**。fork の core は `--enable-api-v1` を付けたときだけ v1 のサーバを `--rpc-port`（既定 mainnet 5130、testnet4 15130、`--rpc-host` の既定は 127.0.0.1）で起動する。無効のときは `--rpc-port` を指定しても LISTEN せず、API ポートの `/v1/`・`/api/`・`/rpc/` も 404。`--rpc-password` を付けると Basic 認証（ユーザー名の既定 `rpc`）。monapablock の `proxy_to_counterpartyd` は任意の機能で、v1 の URL を設定したときだけ転送する。
+   - `v1_running_info.json` は `--enable-api-v1` で起動して取った `get_running_info`。v9 の応答（`cb_proxy_to_counterpartyd.json`）と比べ、`bitcoind_blocks_behind`・`bitcoind_caught_up`・`dockerized`・`force_enabled`・`running_signet`・`running_testnet4`・`uptime`、`last_block.transaction_count` が増え、`indexd_blocks_behind`・`indexd_caught_up`・`running_testcoin` が無い。`difficulty` は整数（v9 は浮動小数）、`version_major` は 11。
 2. 存在しないルートは 404 `{"error": "Not found"}`。Electrs を設定していないと `/v2/bitcoin/addresses/<a>/utxos` は 400 `{"error": "Electrs server not configured"}`。
 3. v2 の応答ヘッダ: `Cache-Control: public, max-age=60`、`X-Bitcoin-Height`、`X-Counterparty-Height`、`X-Counterparty-Ready`、`X-Counterparty-Version`、`X-Ledger-State`、CORS は全部 `*`。proxy はこれらをそのまま返す。
 4. `/v2/bitcoin/estimatesmartfee` は sat/kB の整数（`{"result": 2536}`）。counterblock の `get_optimal_fee_per_kb` は `{"low_priority": 2536, "optimal": 2536}` で、同じ値を 2 つ並べるだけでよい。

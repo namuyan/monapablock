@@ -59,3 +59,4 @@ cb_get_preferences	200	0.128613	/_api	{"jsonrpc":"2.0","id":1,"method":"get_pref
 cb_no_such_method	200	0.265554	/_api	{"jsonrpc":"2.0","id":1,"method":"no_such_method","params":{}}
 cb_err_array_params	200	0.304684	/_api	{"jsonrpc":"2.0","id":1,"method":"is_ready","params":[]}
 cb_err_no_id	200	0.181451	/_api	{"jsonrpc":"2.0","method":"is_ready","params":{}}
+v1_running_info	200		/ (--enable-api-v1, --rpc-port)	{"jsonrpc":"2.0","id":1,"method":"get_running_info","params":{}}
