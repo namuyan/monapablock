@@ -48,8 +48,18 @@ export interface Config {
    * in the URL (http://user:pass@127.0.0.1:5130).
    */
   coreRpcUrl: string | null;
-  /** Most concurrent requests to counterparty-core from one API worker (core's waitress has 10 threads). */
+  /**
+   * Most concurrent requests to counterparty-core from all API workers together (core's waitress
+   * has 10 threads). Each worker gets ceil(coreConcurrency / workers).
+   */
   coreConcurrency: number;
+  /** Requests per IP per window on /v2/* and /esplora/* (0 disables). Split across workers. */
+  rateLimit: number;
+  rateWindowMs: number;
+  /** IPs never rate limited (core calling the Esplora adapter from the same host). */
+  rateLimitExempt: string[];
+  /** Bytes of proxied /v2 GET responses cached per worker (0 disables). */
+  v2CacheBytes: number;
   /** Timeout for requests to core, indexd and Monacoin Core. */
   upstreamTimeoutMs: number;
   /** Entries in the per-worker response cache (cleared on every new block). */
@@ -137,9 +147,9 @@ export function loadConfig(env: Env = process.env): Config {
     maxReorgDepth: int(env, "MB_MAX_REORG_DEPTH", 100),
     host: str(env, "MB_HOST", "127.0.0.1"),
     port: int(env, "MB_PORT", DEFAULT_PORTS[net]),
-    workers: Math.max(1, int(env, "MB_WORKERS", 1)),
+    workers: Math.max(1, int(env, "MB_WORKERS", 2)),
     trustProxy: bool(env, "MB_TRUST_PROXY", false),
-    rpcPaths: list(env, "MB_RPC_PATHS", ["/", "/api/", "/_api", "/_api/"]),
+    rpcPaths: list(env, "MB_RPC_PATHS", ["/api", "/api/"]),
     corsAllowOrigin: optStr(env, "MB_CORS_ALLOW_ORIGIN") ?? "*",
     quoteAssets: list(env, "MB_QUOTE_ASSETS", DEFAULT_QUOTE_ASSETS),
     marketListQuoteAssets: list(
@@ -151,6 +161,10 @@ export function loadConfig(env: Env = process.env): Config {
     coreConcurrency: Math.max(1, int(env, "MB_CORE_CONCURRENCY", 8)),
     upstreamTimeoutMs: Math.max(1, int(env, "MB_UPSTREAM_TIMEOUT_MS", 30_000)),
     cacheEntries: int(env, "MB_CACHE_ENTRIES", 5000),
+    rateLimit: Math.max(0, int(env, "MB_RATE_LIMIT", 30)),
+    rateWindowMs: Math.max(1, int(env, "MB_RATE_WINDOW_MS", 30_000)),
+    rateLimitExempt: list(env, "MB_RATE_LIMIT_EXEMPT", ["127.0.0.1", "::1", "::ffff:127.0.0.1"]),
+    v2CacheBytes: Math.max(0, int(env, "MB_V2_CACHE_MB", 64)) * 1024 * 1024,
     v2Proxy: bool(env, "MB_V2_PROXY", true),
     v2PostPaths: list(env, "MB_V2_POST_PATHS", [
       "/v2/bitcoin/transactions",

@@ -3,6 +3,7 @@ import { type Db, lastBlock, openDb, type StoredBlock } from "../indexer/db.ts";
 import type { Config } from "../shared/config.ts";
 import type { Logger } from "../shared/log.ts";
 import { Lru, Semaphore } from "../shared/lru.ts";
+import { RateLimiter, ResponseCache } from "./protect.ts";
 import { IndexdClient, JsonRpcClient, limitedFetch } from "./upstreams.ts";
 
 export interface StateSnapshot {
@@ -146,6 +147,10 @@ export interface ApiContext {
   indexd: IndexdClient | null;
   state: StateTracker;
   cache: BlockCache;
+  /** Per-IP limit for /v2/* and /esplora/* (this worker's share). */
+  rateLimiter: RateLimiter;
+  /** Cache of proxied /v2 GET responses. */
+  v2Cache: ResponseCache;
   /** Immutable data (confirmed transactions), kept across blocks. */
   txCache: Lru<string, unknown>;
   version: string;
@@ -164,7 +169,8 @@ export function createContext(
   options: ContextOptions = {},
 ): ApiContext {
   const base = options.fetch ?? fetch;
-  const coreFetch = limitedFetch(new Semaphore(config.coreConcurrency), base);
+  const perWorker = Math.max(1, Math.ceil(config.coreConcurrency / config.workers));
+  const coreFetch = limitedFetch(new Semaphore(perWorker), base);
   const core = new CoreClient(config.coreUrl, {
     timeoutMs: config.upstreamTimeoutMs,
     fetch: coreFetch,
@@ -188,6 +194,16 @@ export function createContext(
       : null,
     state,
     cache: new BlockCache(config.cacheEntries, () => state.localTip()?.block_index ?? null),
+    rateLimiter: new RateLimiter(
+      config.rateLimit > 0 ? Math.max(1, Math.ceil(config.rateLimit / config.workers)) : 0,
+      config.rateWindowMs,
+      config.rateLimitExempt,
+    ),
+    v2Cache: new ResponseCache(
+      config.v2CacheBytes,
+      512 * 1024,
+      () => state.localTip()?.block_index ?? null,
+    ),
     txCache: new Lru(20_000),
     version,
   };

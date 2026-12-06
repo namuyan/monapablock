@@ -64,7 +64,7 @@ describe("JSON-RPC framework (counterblock compatible)", () => {
 
   it("sets counterblock's CORS headers and answers OPTIONS with 204", async () => {
     const api = testApi([coreRoot()]);
-    const res = await api.app.inject({ method: "OPTIONS", url: "/" });
+    const res = await api.app.inject({ method: "OPTIONS", url: "/api" });
     assert.equal(res.statusCode, 204);
     assert.equal(res.headers["access-control-allow-origin"], "*");
     assert.equal(res.headers["access-control-allow-methods"], "GET, POST, OPTIONS");
@@ -78,7 +78,7 @@ describe("status and health", () => {
       on("core", "/v2/blocks/last", fixture("v2_blocks_last")),
       on("core", "/v2/events", fixture("v2_events")),
     ]);
-    const res = await api.app.inject({ method: "GET", url: "/" });
+    const res = await api.app.inject({ method: "GET", url: "/api" });
     assert.equal(res.statusCode, 200);
     const body = parseJson(res.body) as Record<string, unknown>;
     const cb = fixture("cb_status_get") as Record<string, unknown>;
@@ -89,7 +89,7 @@ describe("status and health", () => {
 
   it("GET / is 500 when core is down and /healthz follows the caught-up state", async () => {
     const down = testApi([]);
-    assert.equal((await down.app.inject({ method: "GET", url: "/" })).statusCode, 500);
+    assert.equal((await down.app.inject({ method: "GET", url: "/api" })).statusCode, 500);
     assert.equal((await down.app.inject({ method: "GET", url: "/healthz" })).body, "Unhealthy");
     const up = testApi([coreRoot()]);
     assert.equal((await up.app.inject({ method: "GET", url: "/healthz" })).body, "Healthy");
@@ -291,5 +291,61 @@ describe("ledger methods", () => {
       [];
     assert.deepEqual(rows[0], cb[0]);
     assert.deepEqual(rows[1], cb[1]);
+  });
+});
+
+describe("protection of core (rate limit and /v2 cache)", () => {
+  it("limits /v2 per IP, exempts loopback and leaves JSON-RPC alone", async () => {
+    const api = testApi([coreRoot(), on("core", "/v2/assets", { result: [] })], {
+      MB_RATE_LIMIT: "3",
+      MB_WORKERS: "1",
+    });
+    const get = (ip: string) =>
+      api.app.inject({ method: "GET", url: "/v2/assets", remoteAddress: ip });
+    for (let i = 0; i < 3; i++) assert.equal((await get("203.0.113.5")).statusCode, 200);
+    const limited = await get("203.0.113.5");
+    assert.equal(limited.statusCode, 429);
+    assert.ok(Number(limited.headers["retry-after"]) > 0);
+    assert.equal((await get("203.0.113.6")).statusCode, 200);
+    for (let i = 0; i < 5; i++) assert.equal((await get("127.0.0.1")).statusCode, 200);
+    for (let i = 0; i < 5; i++) {
+      const r = await api.app.inject({
+        method: "POST",
+        url: "/api/",
+        remoteAddress: "203.0.113.5",
+        payload: '{"jsonrpc":"2.0","id":1,"method":"is_ready","params":{}}',
+      });
+      assert.equal(r.statusCode, 200);
+    }
+  });
+
+  it("splits the limit across workers", async () => {
+    const api = testApi([coreRoot()], { MB_RATE_LIMIT: "30", MB_WORKERS: "3" });
+    assert.equal(api.ctx.rateLimiter.limit, 10);
+  });
+
+  it("caches /v2 GETs until the next block but not mempool routes", async () => {
+    const api = testApi([
+      coreRoot(),
+      on("core", "/v2/assets/XMP", { result: { asset: "XMP" } }),
+      on("core", "/v2/mempool/events", { result: [] }),
+    ]);
+    const a = await api.app.inject({ method: "GET", url: "/v2/assets/XMP" });
+    const b = await api.app.inject({ method: "GET", url: "/v2/assets/XMP" });
+    assert.equal(a.headers["x-monapablock-cache"], "MISS");
+    assert.equal(b.headers["x-monapablock-cache"], "HIT");
+    assert.equal(b.body, a.body);
+    assert.equal(api.seen.filter((s) => s.includes("/v2/assets/XMP")).length, 1);
+    await api.app.inject({ method: "GET", url: "/v2/mempool/events" });
+    await api.app.inject({ method: "GET", url: "/v2/mempool/events" });
+    assert.equal(api.seen.filter((s) => s.includes("/v2/mempool/events")).length, 2);
+  });
+
+  it("serves JSON-RPC on /api and /api/ only", async () => {
+    const api = testApi([coreRoot()]);
+    assert.equal((await rpc(api, "is_ready", {}, "/api")).status, 200);
+    assert.equal((await rpc(api, "is_ready", {}, "/api/")).status, 200);
+    assert.equal((await rpc(api, "is_ready", {}, "/")).status, 404);
+    assert.equal((await rpc(api, "is_ready", {}, "/_api")).status, 404);
   });
 });

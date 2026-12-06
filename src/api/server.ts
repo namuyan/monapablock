@@ -11,6 +11,7 @@ import { stringifyJson } from "../shared/json.ts";
 import { type ApiContext, isCaughtUp, isCoreCaughtUp } from "./context.ts";
 import { handleRpc, type MethodDef, RpcError } from "./jsonrpc.ts";
 import { buildMethods } from "./methods/index.ts";
+import { isCacheableV2 } from "./protect.ts";
 import { UpstreamError } from "./upstreams.ts";
 
 /** counterblock's CORS headers (lib/processor/api.py _set_cors_headers). */
@@ -110,36 +111,92 @@ async function statusJson(ctx: ApiContext) {
   return { status, body: result };
 }
 
+function forwardHeaders(req: FastifyRequest): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const name of ["accept", "content-type", "accept-language"]) {
+    const v = req.headers[name];
+    if (typeof v === "string") headers[name] = v;
+  }
+  return headers;
+}
+
+function copyHeaders(res: Response): [string, string][] {
+  const out: [string, string][] = [];
+  res.headers.forEach((value, name) => {
+    if (!HOP_BY_HOP.has(name)) out.push([name, value]);
+  });
+  return out;
+}
+
 async function proxyV2(ctx: ApiContext, req: FastifyRequest, reply: FastifyReply) {
   const method = req.method;
   const path = req.url.split("?")[0] ?? "";
   if (method === "POST" && !ctx.config.v2PostPaths.includes(path.replace(/\/+$/, ""))) {
     return json(reply, 405, { error: "Method not allowed through monapablock" });
   }
-  const headers: Record<string, string> = {};
-  for (const name of ["accept", "content-type", "accept-language"]) {
-    const v = req.headers[name];
-    if (typeof v === "string") headers[name] = v;
-  }
-  let res: Response;
+  const url = ctx.config.coreUrl + req.url;
+  const init = (): RequestInit => ({
+    method,
+    headers: forwardHeaders(req),
+    body: method === "POST" ? (req.body as string | undefined) : undefined,
+    signal: AbortSignal.timeout(ctx.config.upstreamTimeoutMs),
+  });
   try {
-    res = await ctx.coreFetch(ctx.config.coreUrl + req.url, {
-      method,
-      headers,
-      body: method === "POST" ? (req.body as string | undefined) : undefined,
-      signal: AbortSignal.timeout(ctx.config.upstreamTimeoutMs),
-    });
+    if (method === "GET" && ctx.v2Cache.enabled && isCacheableV2(req.url)) {
+      const accept = String(req.headers.accept ?? "");
+      const { response, cached } = await ctx.v2Cache.load(`${accept} ${req.url}`, async () => {
+        const res = await ctx.coreFetch(url, init());
+        return {
+          status: res.status,
+          headers: copyHeaders(res),
+          body: Buffer.from(await res.arrayBuffer()),
+        };
+      });
+      if (!response) return json(reply, 502, { error: "counterparty-core is unreachable" });
+      reply.code(response.status);
+      for (const [k, v] of response.headers) reply.header(k, v);
+      reply.header("x-monapablock-cache", cached ? "HIT" : "MISS");
+      return reply.send(response.body);
+    }
+    const res = await ctx.coreFetch(url, init());
+    reply.code(res.status);
+    for (const [k, v] of copyHeaders(res)) reply.header(k, v);
+    return reply.send(
+      res.body ? Readable.fromWeb(res.body as import("node:stream/web").ReadableStream) : "",
+    );
   } catch (e) {
     ctx.log.warn({ err: (e as Error).message }, "v2 proxy: core unreachable");
     return json(reply, 502, { error: "counterparty-core is unreachable" });
   }
-  reply.code(res.status);
-  res.headers.forEach((value, name) => {
-    if (!HOP_BY_HOP.has(name)) reply.header(name, value);
-  });
-  return reply.send(
-    res.body ? Readable.fromWeb(res.body as import("node:stream/web").ReadableStream) : "",
-  );
+}
+
+/** Per-IP limit for the routes that reach core or indexd for every request. */
+function rateLimitHook(ctx: ApiContext) {
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    if (req.method === "OPTIONS") return;
+    const path = req.url;
+    if (
+      !(
+        path === "/v2" ||
+        path.startsWith("/v2/") ||
+        path.startsWith("/v2?") ||
+        path.startsWith("/esplora/")
+      )
+    ) {
+      return;
+    }
+    const d = ctx.rateLimiter.check(req.ip);
+    if (!d) return;
+    reply.header("x-ratelimit-limit", ctx.config.rateLimit);
+    reply.header("x-ratelimit-reset", d.resetSeconds);
+    if (!d.allowed) {
+      reply.header("retry-after", d.resetSeconds);
+      cors(ctx, reply);
+      return json(reply, 429, {
+        error: `Too many requests: ${ctx.config.rateLimit} per ${ctx.config.rateWindowMs / 1000} seconds`,
+      });
+    }
+  };
 }
 
 async function esploraHandler(
@@ -177,6 +234,8 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
   // Bodies are kept as text: JSON-RPC is parsed with exact integers, /v2 POSTs are forwarded as is.
   app.removeAllContentTypeParsers();
   app.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => done(null, body));
+
+  app.addHook("onRequest", rateLimitHook(ctx));
 
   for (const path of ctx.config.rpcPaths) {
     app.options(path, async (_req, reply) => {

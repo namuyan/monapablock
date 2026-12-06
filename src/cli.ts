@@ -2,8 +2,6 @@
 import cluster from "node:cluster";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createContext } from "./api/context.ts";
-import { buildServer } from "./api/server.ts";
 import { CoreClient } from "./core-client/client.ts";
 import { getMeta, lastBlock, openDb, rollbackTo, SCHEMA_VERSION } from "./indexer/db.ts";
 import { Indexer, IndexerError } from "./indexer/indexer.ts";
@@ -80,6 +78,9 @@ function reindex(arg: string | undefined): number {
 async function serveWorker(): Promise<number> {
   const config = loadConfig();
   const log = createLogger(config.logLevel, "api");
+  // loaded here so that the cluster primary (which only supervises) stays small
+  const { createContext } = await import("./api/context.ts");
+  const { buildServer } = await import("./api/server.ts");
   const ctx = createContext(config, log, version());
   const app = buildServer(ctx);
   const stop = async () => {
@@ -101,6 +102,11 @@ async function serveWorker(): Promise<number> {
 
 async function serve(): Promise<number> {
   const config = loadConfig();
+  if (cluster.isPrimary && config.rateLimit > 0 && !config.trustProxy) {
+    createLogger(config.logLevel, "api").warn(
+      "MB_TRUST_PROXY is false: behind a reverse proxy every client looks like 127.0.0.1 and is exempt from the rate limit",
+    );
+  }
   if (config.workers <= 1 || cluster.isWorker) return serveWorker();
   const log = createLogger(config.logLevel, "api");
   log.info(

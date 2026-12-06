@@ -84,7 +84,7 @@ export function testApi(routes: Route[], env: Record<string, string> = {}, tip =
   return { ctx, app: buildServer(ctx), seen };
 }
 
-export async function rpc(api: TestApi, method: string, params?: unknown, path = "/") {
+export async function rpc(api: TestApi, method: string, params?: unknown, path = "/api/") {
   const res = await api.app.inject({
     method: "POST",
     url: path,

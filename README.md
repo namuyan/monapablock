@@ -2,7 +2,7 @@
 
 Monaparty（counterparty-core v11 ベース）向けの集計サービスです。counterblock の後継として、次のものを 1 つの入口で提供します。
 
-- **counterblock 互換の JSON-RPC API**（`/`・`/api/`・`/_api`）: マーケット・価格・時価総額・残高の履歴・取引の統計・拡張資産情報など、core の API v2 に無い集計と、counterblock のメソッド名のままで呼べる互換メソッド
+- **counterblock 互換の JSON-RPC API**（`/api`・`/api/`）: マーケット・価格・時価総額・残高の履歴・取引の統計・拡張資産情報など、core の API v2 に無い集計と、counterblock のメソッド名のままで呼べる互換メソッド
 - **core の API v2 への proxy**（`/v2/*`）
 - **Esplora 形式の UTXO・履歴**（`/esplora/*`）: core の `--electrs-url` からも参照できる
 - **確認用の Web UI**（`/ui/`）: 鍵の操作はしません
@@ -44,13 +44,31 @@ Docker: `docker build -t monapablock .` → `docker run -v <dir>:/data -e MB_COR
 
 | パス                                                           | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /`・`/api/`・`/_api`                                     | counterblock 互換の JSON-RPC。実装済み: `is_ready`、`get_chain_block_height`、`get_chain_address_info`、`get_chain_txns_status`、`get_pubkey_for_address`、`get_script_pub_key`、`get_optimal_fee_per_kb`、`broadcast_tx`、`get_normalized_balances`、`get_escrowed_balances`、`get_burns`、`get_dispenses`、`proxy_to_counterpartyd`（既定で無効）。集計系は今後（M3〜M5、呼ぶと「未実装」のエラー）。counterblock で廃止した 15 メソッドはエラー |
-| `GET /`・`/api/`                                               | counterblock と同じキーの状態 JSON（200・500・510・511）                                                                                                                                                                                                                                                                                                                                                                                           |
+| `POST /api`・`/api/`                                           | counterblock 互換の JSON-RPC。実装済み: `is_ready`、`get_chain_block_height`、`get_chain_address_info`、`get_chain_txns_status`、`get_pubkey_for_address`、`get_script_pub_key`、`get_optimal_fee_per_kb`、`broadcast_tx`、`get_normalized_balances`、`get_escrowed_balances`、`get_burns`、`get_dispenses`、`proxy_to_counterpartyd`（既定で無効）。集計系は今後（M3〜M5、呼ぶと「未実装」のエラー）。counterblock で廃止した 15 メソッドはエラー |
+| `GET /api`・`/api/`                                            | counterblock と同じキーの状態 JSON（200・500・510・511）                                                                                                                                                                                                                                                                                                                                                                                           |
 | `GET /healthz`                                                 | `Healthy`（200）／`Unhealthy`（503）                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `/v2/*`                                                        | core の API v2 へそのまま転送（GET。POST は `MB_V2_POST_PATHS` だけ）                                                                                                                                                                                                                                                                                                                                                                              |
+| `/v2/*`                                                        | core の API v2 へそのまま転送（GET。POST は `MB_V2_POST_PATHS` だけ）。IP ごとのレート制限と、新しいブロックまでの GET のキャッシュ（mempool・compose・`/v2/bitcoin/*` は除く。`x-monapablock-cache: HIT/MISS`）                                                                                                                                                                                                                                   |
 | `GET /esplora/address/<a>/utxo`・`/txs`・`/txs/chain[/<txid>]` | Esplora 形式（indexd と Monacoin Core から作る。core の `--electrs-url` に `http://<host>:<port>/esplora` を指定できる）                                                                                                                                                                                                                                                                                                                           |
 
-負荷の測定: `ADDR=<アドレス> bash scripts/bench.sh http://127.0.0.1:4100`（autocannon を npx で使う）。
+負荷の測定: `ADDR=<アドレス> bash scripts/bench.sh http://127.0.0.1:4100`（autocannon を npx で使う。`MB_RATE_LIMIT=0` か同じホストから測る）。
+
+#### レート制限とリバースプロキシ
+
+レート制限は接続元の IP で数えます。Caddy などの後ろでは **`MB_TRUST_PROXY=true`** にしてください（`X-Forwarded-For` の IP で数える）。これを忘れると全員が `127.0.0.1` に見え、`MB_RATE_LIMIT_EXEMPT` で制限されません。回数はワーカーごとに `MB_RATE_LIMIT ÷ MB_WORKERS` で数えます（接続は各ワーカーに順に振られるので、合計がほぼ `MB_RATE_LIMIT` になる）。
+
+counterblock の公開サーバは `/_api` で受けていました。同じ URL を残すなら Caddy で書き換えます:
+
+```
+example.com {
+	rewrite /_api /api/
+	rewrite /_api/ /api/
+	reverse_proxy 127.0.0.1:4100
+}
+```
+
+#### ワーカー数
+
+ワーカー数は起動時に固定です（負荷に応じて増減する仕組みは入れていません）。重い処理の多くは core・indexd 側で、monapablock は待つだけなので、2 ワーカーで `/v2` の proxy を毎秒約 2,000 件捌けました（開発環境、応答の速い偽の core で測定）。CPU の空きに合わせて 2〜4 で十分で、増やすほどメモリ（1 つ 100〜250 MB）とワーカーごとのキャッシュが増えます。core への同時リクエストとレート制限は全ワーカーの合計で指定します。
 
 core 自体を reparse・rollback したとき（ブロックのハッシュは同じで event_index が振り直される）は、`index` の起動時に検出して止まります。表示される高さで `reindex` してください。
 
@@ -64,14 +82,18 @@ core 自体を reparse・rollback したとき（ブロックのハッシュは�
 | `MB_CORE_ZMQ_URL`             | なし                                                       | core の ZMQ（新ブロックの合図だけに使う）                                                                                                     |
 | `MB_POLL_INTERVAL_MS`         | `3000`                                                     | ZMQ が無いときのポーリング間隔                                                                                                                |
 | `MB_HOST`・`MB_PORT`          | `127.0.0.1`・4100（testnet4 14100、regtest 24200）         | 待ち受け（4100・14100 は v9 の counterblock と同じ番号。並べて動かすときは変える）                                                            |
-| `MB_WORKERS`                  | `1`                                                        | API のワーカー数                                                                                                                              |
+| `MB_WORKERS`                  | `2`                                                        | API のワーカー数（プロセス）。1 つ約 100 MB、負荷とキャッシュで 250 MB 前後まで増える。下の「ワーカー数」                                     |
 | `MB_TRUST_PROXY`              | `false`                                                    | リバースプロキシ（Caddy など）の `X-Forwarded-For` を信用する                                                                                 |
-| `MB_RPC_PATHS`                | `/,/api/,/_api,/_api/`                                     | JSON-RPC を受けるパス                                                                                                                         |
+| `MB_RPC_PATHS`                | `/api,/api/`                                               | JSON-RPC と状態 JSON を受けるパス                                                                                                             |
 | `MB_CORS_ALLOW_ORIGIN`        | `*`                                                        | CORS                                                                                                                                          |
 | `MB_QUOTE_ASSETS`             | `MONA,XMONA,XMP,SPACEMONA,CHAOSMONA,MPYEN,MONANA`          | ペアの相手（quote）の優先順                                                                                                                   |
 | `MB_MARKET_LIST_QUOTE_ASSETS` | `XMP,XMONA,MONA`                                           | マーケット一覧の並び                                                                                                                          |
 | `MB_CORE_RPC_URL`             | なし（無効）                                               | core の API v1（`--enable-api-v1` のときの `--rpc-port`）。`proxy_to_counterpartyd` だけが使う。認証は `http://user:pass@host:port`           |
-| `MB_CORE_CONCURRENCY`         | `8`                                                        | ワーカーごとの core への同時リクエストの上限（core の waitress は既定 10 スレッド）                                                           |
+| `MB_CORE_CONCURRENCY`         | `8`                                                        | 全ワーカー合計の core への同時リクエストの上限（各ワーカーは割った値。core の waitress は既定 10 スレッド）                                   |
+| `MB_RATE_LIMIT`               | `30`                                                       | `/v2/*`・`/esplora/*` の IP ごとの回数（0 で無効）。counterblock 互換の JSON-RPC には掛けない                                                 |
+| `MB_RATE_WINDOW_MS`           | `30000`                                                    | 上の回数を数える時間（ミリ秒）                                                                                                                |
+| `MB_RATE_LIMIT_EXEMPT`        | `127.0.0.1,::1,::ffff:127.0.0.1`                           | レート制限しない IP（同じホストの core が Esplora を呼ぶため）                                                                                |
+| `MB_V2_CACHE_MB`              | `64`                                                       | ワーカーごとの `/v2` 応答キャッシュの上限（MB、0 で無効。1 件 512 KB まで）                                                                   |
 | `MB_UPSTREAM_TIMEOUT_MS`      | `30000`                                                    | core・indexd・Monacoin Core への時間切れ                                                                                                      |
 | `MB_CACHE_ENTRIES`            | `5000`                                                     | ワーカーごとの応答キャッシュ（新しいブロックで空にする）                                                                                      |
 | `MB_V2_PROXY`                 | `true`                                                     | `/v2/*` を core へ転送する                                                                                                                    |
