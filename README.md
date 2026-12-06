@@ -36,7 +36,7 @@ node src/cli.ts serve            # API（実装中）
 
 Docker: `docker build -t monapablock .` → `docker run -v <dir>:/data -e MB_CORE_URL=... monapablock index`（`serve` も同じイメージ）。
 
-開発とテストは Linux・Windows・macOS で動きます（CI は Ubuntu と Windows、Node 22・24）。運用は Linux（Docker）を想定しています。
+開発とテストは Linux・Windows で動きます（CI は Ubuntu の Node 22・24 と Windows の Node 24）。Windows では Node 24 を使ってください（Node 22 では better-sqlite3 の配布済みバイナリが無く、Visual Studio でのビルドが要ります）。運用は Linux（Docker）を想定しています。
 
 core 自体を reparse・rollback したとき（ブロックのハッシュは同じで event_index が振り直される）は、`index` の起動時に検出して止まります。表示される高さで `reindex` してください。
 
