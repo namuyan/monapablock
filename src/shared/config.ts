@@ -42,6 +42,25 @@ export interface Config {
   quoteAssets: string[];
   marketListQuoteAssets: string[];
 
+  /**
+   * Legacy API v1 JSON-RPC of counterparty-core (`--enable-api-v1`, `--rpc-port`), used only by
+   * `proxy_to_counterpartyd`. null (the default) disables that method. Credentials may be given
+   * in the URL (http://user:pass@127.0.0.1:5130).
+   */
+  coreRpcUrl: string | null;
+  /** Most concurrent requests to counterparty-core from one API worker (core's waitress has 10 threads). */
+  coreConcurrency: number;
+  /** Timeout for requests to core, indexd and Monacoin Core. */
+  upstreamTimeoutMs: number;
+  /** Entries in the per-worker response cache (cleared on every new block). */
+  cacheEntries: number;
+  /** Forward /v2/* to core. */
+  v2Proxy: boolean;
+  /** POST paths allowed through the /v2 proxy (everything else is GET only). */
+  v2PostPaths: string[];
+  /** Largest accepted request body in bytes. */
+  bodyLimit: number;
+
   /** UTXO source for the Esplora adapter (indexd REST). */
   indexdUrl: string | null;
   /** Monacoin Core RPC for data that core does not expose, e.g. http://user:pass@127.0.0.1:9402 */
@@ -128,6 +147,16 @@ export function loadConfig(env: Env = process.env): Config {
       "MB_MARKET_LIST_QUOTE_ASSETS",
       DEFAULT_MARKET_LIST_QUOTE_ASSETS,
     ),
+    coreRpcUrl: optStr(env, "MB_CORE_RPC_URL"),
+    coreConcurrency: Math.max(1, int(env, "MB_CORE_CONCURRENCY", 8)),
+    upstreamTimeoutMs: Math.max(1, int(env, "MB_UPSTREAM_TIMEOUT_MS", 30_000)),
+    cacheEntries: int(env, "MB_CACHE_ENTRIES", 5000),
+    v2Proxy: bool(env, "MB_V2_PROXY", true),
+    v2PostPaths: list(env, "MB_V2_POST_PATHS", [
+      "/v2/bitcoin/transactions",
+      "/v2/bitcoin/transactions/decode",
+    ]),
+    bodyLimit: Math.max(1024, int(env, "MB_BODY_LIMIT", 1_048_576)),
     indexdUrl: optStr(env, "MB_INDEXD_URL"),
     backendRpcUrl: optStr(env, "MB_BACKEND_RPC_URL"),
     ipfsApiUrl: optStr(env, "MB_IPFS_API_URL"),
@@ -141,5 +170,8 @@ export function redactConfig(config: Config): Config {
     ...config,
     backendRpcUrl: mask(config.backendRpcUrl),
     coreUrl: mask(config.coreUrl) ?? "",
+    coreRpcUrl: mask(config.coreRpcUrl),
+    indexdUrl: mask(config.indexdUrl),
+    ipfsApiUrl: mask(config.ipfsApiUrl),
   };
 }

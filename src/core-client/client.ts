@@ -5,11 +5,14 @@ import { type Json, parseJson } from "../shared/json.ts";
 export class CoreError extends Error {
   readonly status: number | null;
   readonly url: string;
-  constructor(message: string, url: string, status: number | null) {
+  /** The `error` text of a v2 error body ({"error": "..."}), when there is one. */
+  readonly apiError: string | null;
+  constructor(message: string, url: string, status: number | null, apiError: string | null = null) {
     super(message);
     this.name = "CoreError";
     this.url = url;
     this.status = status;
+    this.apiError = apiError;
   }
 }
 
@@ -62,6 +65,22 @@ export class CoreClient {
 
   /** GET a v2 route and return the whole body. Returns null on 404. */
   async getRaw(path: string, query: Query = {}): Promise<Record<string, Json> | null> {
+    return this.request("GET", path, query);
+  }
+
+  /** POST form fields to a v2 route (e.g. /v2/bitcoin/transactions) and return `result`. */
+  async post<T = Json>(path: string, form: Record<string, string>): Promise<T | null> {
+    const body = await this.request("POST", path, {}, new URLSearchParams(form));
+    if (body === null) return null;
+    return (body.result ?? null) as T | null;
+  }
+
+  private async request(
+    method: "GET" | "POST",
+    path: string,
+    query: Query,
+    form?: URLSearchParams,
+  ): Promise<Record<string, Json> | null> {
     const url = new URL(this.baseUrl + path);
     for (const [k, v] of Object.entries(query)) {
       if (v !== undefined) url.searchParams.set(k, String(v));
@@ -69,7 +88,9 @@ export class CoreClient {
     let res: Response;
     try {
       res = await this.fetchImpl(url, {
+        method,
         headers: { accept: "application/json" },
+        body: form,
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (e) {
@@ -82,7 +103,19 @@ export class CoreClient {
     const text = await res.text();
     if (res.status === 404) return null;
     if (!res.ok) {
-      throw new CoreError(`HTTP ${res.status}: ${text.slice(0, 300)}`, url.href, res.status);
+      let apiError: string | null = null;
+      try {
+        const b = parseJson(text) as Record<string, Json>;
+        if (b && typeof b === "object" && typeof b.error === "string") apiError = b.error;
+      } catch {
+        // not JSON
+      }
+      throw new CoreError(
+        `HTTP ${res.status}: ${text.slice(0, 300)}`,
+        url.href,
+        res.status,
+        apiError,
+      );
     }
     let body: Json;
     try {
@@ -104,6 +137,31 @@ export class CoreClient {
       throw new CoreError(`API error: ${String(body.error)}`, this.baseUrl + path, 200);
     }
     return (body.result ?? null) as T | null;
+  }
+
+  /** Follow `next_cursor` and return every `result` row (at most `max`). Returns null on 404. */
+  async getAll<T = Record<string, Json>>(
+    path: string,
+    query: Query = {},
+    max = 100_000,
+  ): Promise<T[] | null> {
+    const rows: T[] = [];
+    let cursor: string | number | undefined;
+    for (;;) {
+      const body = await this.getRaw(path, { ...query, limit: this.pageSize, cursor });
+      if (body === null) return rows.length === 0 ? null : rows;
+      if ("error" in body && body.error !== null && body.error !== undefined) {
+        throw new CoreError(`API error: ${String(body.error)}`, this.baseUrl + path, 200);
+      }
+      const page = (body.result ?? []) as T[];
+      rows.push(...page);
+      const next = body.next_cursor;
+      if (next === null || next === undefined || page.length === 0 || rows.length >= max) break;
+      const nextCursor = typeof next === "bigint" ? next.toString() : (next as string | number);
+      if (nextCursor === cursor) break;
+      cursor = nextCursor;
+    }
+    return rows.slice(0, max);
   }
 
   async getInfo(): Promise<CoreInfo> {
@@ -193,7 +251,7 @@ function toEvent(raw: Json): CoreEvent {
 }
 
 /** fetch() only says "fetch failed"; the reason (ECONNREFUSED, timeout, ...) is in `cause`. */
-function describeFetchError(e: unknown): string {
+export function describeFetchError(e: unknown): string {
   const err = e as Error & { cause?: { code?: string; message?: string } };
   if (err.name === "TimeoutError") return "timed out";
   const cause = err.cause;

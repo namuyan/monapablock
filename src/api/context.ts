@@ -1,0 +1,194 @@
+import { CoreClient, type CoreInfo } from "../core-client/client.ts";
+import { type Db, lastBlock, openDb, type StoredBlock } from "../indexer/db.ts";
+import type { Config } from "../shared/config.ts";
+import type { Logger } from "../shared/log.ts";
+import { Lru, Semaphore } from "../shared/lru.ts";
+import { IndexdClient, JsonRpcClient, limitedFetch } from "./upstreams.ts";
+
+export interface StateSnapshot {
+  /** Last block indexed by monapablock. */
+  tip: StoredBlock | null;
+  /** counterparty-core's /v2/ info, or null when core is unreachable. */
+  core: CoreInfo | null;
+  coreError: string | null;
+  coreCheckMs: number;
+}
+
+/**
+ * Per-worker view of the indexer's progress and core's state. core is polled at
+ * most every `coreTtlMs`; the local tip at most every `tipTtlMs`.
+ */
+export class StateTracker {
+  private readonly db: Db | null;
+  private readonly core: CoreClient;
+  private readonly coreTtlMs: number;
+  private readonly tipTtlMs: number;
+  private coreAt = 0;
+  private coreInfo: CoreInfo | null = null;
+  private coreError: string | null = "not checked yet";
+  private coreCheckMs = 0;
+  private coreInflight: Promise<void> | null = null;
+  private tipAt = 0;
+  private tip: StoredBlock | null = null;
+
+  constructor(db: Db | null, core: CoreClient, coreTtlMs = 2000, tipTtlMs = 500) {
+    this.db = db;
+    this.core = core;
+    this.coreTtlMs = coreTtlMs;
+    this.tipTtlMs = tipTtlMs;
+  }
+
+  localTip(): StoredBlock | null {
+    const now = Date.now();
+    if (this.db && now - this.tipAt >= this.tipTtlMs) {
+      this.tip = lastBlock(this.db);
+      this.tipAt = now;
+    }
+    return this.tip;
+  }
+
+  private async refreshCore(): Promise<void> {
+    const t0 = performance.now();
+    try {
+      this.coreInfo = await this.core.getInfo();
+      this.coreError = null;
+    } catch (e) {
+      this.coreInfo = null;
+      this.coreError = (e as Error).message;
+    }
+    this.coreCheckMs = performance.now() - t0;
+    this.coreAt = Date.now();
+  }
+
+  async snapshot(): Promise<StateSnapshot> {
+    if (Date.now() - this.coreAt >= this.coreTtlMs) {
+      this.coreInflight ??= this.refreshCore().finally(() => {
+        this.coreInflight = null;
+      });
+      await this.coreInflight;
+    }
+    return {
+      tip: this.localTip(),
+      core: this.coreInfo,
+      coreError: this.coreError,
+      coreCheckMs: this.coreCheckMs,
+    };
+  }
+
+  /** Monacoin Core's height as seen by core (counterblock: cp_backend_block_index). */
+  async backendHeight(): Promise<number | null> {
+    const s = await this.snapshot();
+    return s.core?.backend_height ?? null;
+  }
+}
+
+/** counterblock blockfeed.fuzzy_is_caught_up: our last block is at most 1 behind the backend. */
+export function isCaughtUp(s: StateSnapshot): boolean {
+  if (!s.tip || !s.core?.backend_height) return false;
+  return s.tip.block_index >= s.core.backend_height - 1;
+}
+
+/** counterparty-core itself is at most 1 block behind its backend. */
+export function isCoreCaughtUp(s: StateSnapshot): boolean {
+  if (!s.core?.backend_height || s.core.counterparty_height === null) return false;
+  return s.core.counterparty_height >= s.core.backend_height - 1;
+}
+
+/** Response cache that is emptied whenever a new block is indexed. */
+export class BlockCache {
+  private readonly lru: Lru<string, unknown>;
+  private readonly inflight = new Map<string, Promise<unknown>>();
+  private height: number | null = null;
+  private readonly tip: () => number | null;
+
+  constructor(entries: number, tip: () => number | null) {
+    this.lru = new Lru(entries);
+    this.tip = tip;
+  }
+
+  private sync(): void {
+    const h = this.tip();
+    if (h !== this.height) {
+      this.lru.clear();
+      this.height = h;
+    }
+  }
+
+  /** Return the cached value for `key` or compute it once (concurrent callers share the work). */
+  async get<T>(key: string, compute: () => Promise<T>): Promise<T> {
+    this.sync();
+    if (this.lru.has(key)) return this.lru.get(key) as T;
+    const running = this.inflight.get(key);
+    if (running) return running as Promise<T>;
+    const height = this.height;
+    const p = compute()
+      .then((v) => {
+        if (this.height === height) this.lru.set(key, v);
+        return v;
+      })
+      .finally(() => this.inflight.delete(key));
+    this.inflight.set(key, p);
+    return p;
+  }
+}
+
+export interface ApiContext {
+  config: Config;
+  log: Logger;
+  db: Db | null;
+  core: CoreClient;
+  /** fetch limited to `coreConcurrency` concurrent requests to core (shared by the /v2 proxy). */
+  coreFetch: typeof fetch;
+  /** counterparty-core API v1 (only when MB_CORE_RPC_URL is set). */
+  coreRpc: JsonRpcClient | null;
+  /** Monacoin Core RPC (only when MB_BACKEND_RPC_URL is set). */
+  backend: JsonRpcClient | null;
+  indexd: IndexdClient | null;
+  state: StateTracker;
+  cache: BlockCache;
+  /** Immutable data (confirmed transactions), kept across blocks. */
+  txCache: Lru<string, unknown>;
+  version: string;
+}
+
+export interface ContextOptions {
+  /** Open the database read-only (default true); pass null to run without one (tests). */
+  db?: Db | null;
+  fetch?: typeof fetch;
+}
+
+export function createContext(
+  config: Config,
+  log: Logger,
+  version: string,
+  options: ContextOptions = {},
+): ApiContext {
+  const base = options.fetch ?? fetch;
+  const coreFetch = limitedFetch(new Semaphore(config.coreConcurrency), base);
+  const core = new CoreClient(config.coreUrl, {
+    timeoutMs: config.upstreamTimeoutMs,
+    fetch: coreFetch,
+  });
+  const db = options.db === undefined ? openDb(config.dbPath, { readonly: true }) : options.db;
+  const state = new StateTracker(db, core);
+  return {
+    config,
+    log,
+    db,
+    core,
+    coreFetch,
+    coreRpc: config.coreRpcUrl
+      ? new JsonRpcClient(config.coreRpcUrl, config.upstreamTimeoutMs, coreFetch)
+      : null,
+    backend: config.backendRpcUrl
+      ? new JsonRpcClient(config.backendRpcUrl, config.upstreamTimeoutMs, base)
+      : null,
+    indexd: config.indexdUrl
+      ? new IndexdClient(config.indexdUrl, config.upstreamTimeoutMs, base)
+      : null,
+    state,
+    cache: new BlockCache(config.cacheEntries, () => state.localTip()?.block_index ?? null),
+    txCache: new Lru(20_000),
+    version,
+  };
+}

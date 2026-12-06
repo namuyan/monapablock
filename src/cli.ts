@@ -1,6 +1,9 @@
 #!/usr/bin/env node
+import cluster from "node:cluster";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { createContext } from "./api/context.ts";
+import { buildServer } from "./api/server.ts";
 import { CoreClient } from "./core-client/client.ts";
 import { getMeta, lastBlock, openDb, rollbackTo, SCHEMA_VERSION } from "./indexer/db.ts";
 import { Indexer, IndexerError } from "./indexer/indexer.ts";
@@ -74,6 +77,57 @@ function reindex(arg: string | undefined): number {
   }
 }
 
+async function serveWorker(): Promise<number> {
+  const config = loadConfig();
+  const log = createLogger(config.logLevel, "api");
+  const ctx = createContext(config, log, version());
+  const app = buildServer(ctx);
+  const stop = async () => {
+    await app.close();
+    ctx.db?.close();
+    process.exit(0);
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  await app.listen({ host: config.host, port: config.port });
+  if (!cluster.isWorker) {
+    log.info(
+      { config: redactConfig(config), version: version() },
+      `listening on http://${config.host}:${config.port}`,
+    );
+  }
+  return new Promise<number>(() => {}); // runs until a signal
+}
+
+async function serve(): Promise<number> {
+  const config = loadConfig();
+  if (config.workers <= 1 || cluster.isWorker) return serveWorker();
+  const log = createLogger(config.logLevel, "api");
+  log.info(
+    { config: redactConfig(config), version: version() },
+    `starting ${config.workers} workers on http://${config.host}:${config.port}`,
+  );
+  let stopping = false;
+  const fork = () => cluster.fork();
+  for (let i = 0; i < config.workers; i++) fork();
+  cluster.on("exit", (worker, code, signal) => {
+    if (stopping) return;
+    log.error({ pid: worker.process.pid, code, signal }, "worker exited; restarting");
+    setTimeout(fork, 1000);
+  });
+  const stop = () => {
+    stopping = true;
+    for (const w of Object.values(cluster.workers ?? {})) w?.kill("SIGTERM");
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  return new Promise<number>((resolve) => {
+    cluster.on("exit", () => {
+      if (stopping && Object.keys(cluster.workers ?? {}).length === 0) resolve(0);
+    });
+  });
+}
+
 function status(): number {
   const config = loadConfig();
   const db = openDb(config.dbPath);
@@ -111,8 +165,7 @@ export async function main(argv: string[]): Promise<number> {
     case "status":
       return status();
     case "serve":
-      console.error("monapablock serve: not implemented yet");
-      return 2;
+      return serve();
     default:
       console.error(USAGE);
       return command === undefined || command === "help" || command === "--help" ? 0 : 1;
