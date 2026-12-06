@@ -42,24 +42,24 @@ core 自体を reparse・rollback したとき（ブロックのハッシュは�
 
 ## 設定（環境変数）
 
-| 変数                          | 既定値                                             | 内容                                                                 |
-| ----------------------------- | -------------------------------------------------- | -------------------------------------------------------------------- |
-| `MB_NETWORK`                  | `mainnet`                                          | `mainnet`・`testnet4`・`regtest`                                     |
-| `MB_DATA_DIR` | `~/.monapablock/<network>` | DB の置き場（`~` は家のディレクトリに展開。network ごとに分ける） |
-| `MB_CORE_URL` | `http://127.0.0.1:5030`（testnet4 15030、regtest 24000） | counterparty-core（v11、Monaparty 版）の API v2。起動時に繋がらなければ繋がるまで待つ |
-| `MB_CORE_ZMQ_URL`             | なし                                               | core の ZMQ（新ブロックの合図だけに使う）                            |
-| `MB_POLL_INTERVAL_MS`         | `3000`                                             | ZMQ が無いときのポーリング間隔                                       |
-| `MB_HOST`・`MB_PORT` | `127.0.0.1`・4100（testnet4 14100、regtest 24200） | 待ち受け（4100・14100 は v9 の counterblock と同じ番号。並べて動かすときは変える） |
-| `MB_WORKERS`                  | `1`                                                | API のワーカー数                                                     |
-| `MB_TRUST_PROXY`              | `false`                                            | リバースプロキシ（Caddy など）の `X-Forwarded-For` を信用する        |
-| `MB_RPC_PATHS`                | `/,/api/,/_api,/_api/`                             | JSON-RPC を受けるパス                                                |
-| `MB_CORS_ALLOW_ORIGIN`        | `*`                                                | CORS                                                                 |
-| `MB_QUOTE_ASSETS`             | `MONA,XMONA,XMP,SPACEMONA,CHAOSMONA,MPYEN,MONANA`  | ペアの相手（quote）の優先順                                          |
-| `MB_MARKET_LIST_QUOTE_ASSETS` | `XMP,XMONA,MONA`                                   | マーケット一覧の並び                                                 |
-| `MB_INDEXD_URL`               | なし                                               | UTXO の取得元（Esplora アダプタ）                                    |
-| `MB_BACKEND_RPC_URL`          | なし                                               | Monacoin Core の RPC（`http://user:pass@host:port`）                 |
-| `MB_IPFS_API_URL`             | なし                                               | IPFS（kubo）の API                                                   |
-| `MB_LOG_LEVEL`                | `info`                                             | ログの詳しさ                                                         |
+| 変数                          | 既定値                                                   | 内容                                                                                  |
+| ----------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `MB_NETWORK`                  | `mainnet`                                                | `mainnet`・`testnet4`・`regtest`                                                      |
+| `MB_DATA_DIR`                 | `~/.monapablock/<network>`                               | DB の置き場（`~` は家のディレクトリに展開。network ごとに分ける）                     |
+| `MB_CORE_URL`                 | `http://127.0.0.1:5030`（testnet4 15030、regtest 24000） | counterparty-core（v11、Monaparty 版）の API v2。起動時に繋がらなければ繋がるまで待つ |
+| `MB_CORE_ZMQ_URL`             | なし                                                     | core の ZMQ（新ブロックの合図だけに使う）                                             |
+| `MB_POLL_INTERVAL_MS`         | `3000`                                                   | ZMQ が無いときのポーリング間隔                                                        |
+| `MB_HOST`・`MB_PORT`          | `127.0.0.1`・4100（testnet4 14100、regtest 24200）       | 待ち受け（4100・14100 は v9 の counterblock と同じ番号。並べて動かすときは変える）    |
+| `MB_WORKERS`                  | `1`                                                      | API のワーカー数                                                                      |
+| `MB_TRUST_PROXY`              | `false`                                                  | リバースプロキシ（Caddy など）の `X-Forwarded-For` を信用する                         |
+| `MB_RPC_PATHS`                | `/,/api/,/_api,/_api/`                                   | JSON-RPC を受けるパス                                                                 |
+| `MB_CORS_ALLOW_ORIGIN`        | `*`                                                      | CORS                                                                                  |
+| `MB_QUOTE_ASSETS`             | `MONA,XMONA,XMP,SPACEMONA,CHAOSMONA,MPYEN,MONANA`        | ペアの相手（quote）の優先順                                                           |
+| `MB_MARKET_LIST_QUOTE_ASSETS` | `XMP,XMONA,MONA`                                         | マーケット一覧の並び                                                                  |
+| `MB_INDEXD_URL`               | なし                                                     | UTXO の取得元（Esplora アダプタ）                                                     |
+| `MB_BACKEND_RPC_URL`          | なし                                                     | Monacoin Core の RPC（`http://user:pass@host:port`）                                  |
+| `MB_IPFS_API_URL`             | なし                                                     | IPFS（kubo）の API                                                                    |
+| `MB_LOG_LEVEL`                | `info`                                                   | ログの詳しさ                                                                          |
 
 ## ライセンス
 
