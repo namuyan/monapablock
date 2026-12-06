@@ -173,8 +173,24 @@ export class Indexer {
 
   /** Run until the signal aborts. Transient core errors are retried with backoff. */
   async run(signal: AbortSignal): Promise<void> {
-    await this.init();
     let backoff = 1000;
+    // core may still be starting: retry transient errors here too
+    for (;;) {
+      try {
+        await this.init();
+        break;
+      } catch (e) {
+        if (!(e instanceof CoreError) || signal.aborted) throw e;
+        this.log.warn(
+          { err: e.message, core: this.core.baseUrl, retryInMs: backoff },
+          "cannot reach counterparty-core",
+        );
+        await sleep(backoff, undefined, { signal }).catch(() => {});
+        if (signal.aborted) return;
+        backoff = Math.min(backoff * 2, 60_000);
+      }
+    }
+    backoff = 1000;
     let indexed = 0;
     let since = Date.now();
     while (!signal.aborted) {

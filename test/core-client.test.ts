@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { CoreClient, CoreError } from "../src/core-client/client.ts";
-import { FakeCore } from "./helpers/fake-core.ts";
+import { closedPort, FakeCore } from "./helpers/fake-core.ts";
 
 const core = new FakeCore();
 let client: CoreClient;
@@ -43,6 +43,9 @@ test("events are paginated and returned in ascending order with exact integers",
 test("HTTP errors become CoreError", async () => {
   core.failNext = 1;
   await assert.rejects(client.getInfo(), (e) => e instanceof CoreError && e.status === 503);
-  const dead = new CoreClient("http://127.0.0.1:1", { timeoutMs: 2000 });
-  await assert.rejects(dead.getInfo(), (e) => e instanceof CoreError && e.status === null);
+  const dead = new CoreClient(`http://127.0.0.1:${await closedPort()}`, { timeoutMs: 2000 });
+  await assert.rejects(
+    dead.getInfo(),
+    (e) => e instanceof CoreError && e.status === null && /ECONNREFUSED|timed out/.test(e.message),
+  );
 });

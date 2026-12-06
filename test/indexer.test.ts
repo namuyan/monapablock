@@ -4,7 +4,7 @@ import { CoreClient } from "../src/core-client/client.ts";
 import { type Db, lastBlock, openDb } from "../src/indexer/db.ts";
 import { Indexer, IndexerError } from "../src/indexer/indexer.ts";
 import { createLogger } from "../src/shared/log.ts";
-import { FakeCore } from "./helpers/fake-core.ts";
+import { closedPort, FakeCore } from "./helpers/fake-core.ts";
 
 let core: FakeCore;
 let db: Db;
@@ -100,4 +100,17 @@ test("a missing start block is an error", async () => {
   const ix = new Indexer(db, new CoreClient(core.url), log, { ...cfg, startBlock: 50 });
   await ix.init();
   await assert.rejects(ix.step(), /MB_START_BLOCK/);
+});
+
+test("run() waits for an unreachable core instead of crashing", async () => {
+  const ix = new Indexer(
+    db,
+    new CoreClient(`http://127.0.0.1:${await closedPort()}`, { timeoutMs: 500 }),
+    log,
+    cfg,
+  );
+  const ac = new AbortController();
+  setTimeout(() => ac.abort(), 300);
+  await ix.run(ac.signal);
+  assert.equal(lastBlock(db), null);
 });

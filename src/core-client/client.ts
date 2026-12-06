@@ -73,7 +73,11 @@ export class CoreClient {
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (e) {
-      throw new CoreError(`request failed: ${(e as Error).message}`, url.href, null);
+      throw new CoreError(
+        `request to ${url.origin} failed: ${describeFetchError(e)}`,
+        url.href,
+        null,
+      );
     }
     const text = await res.text();
     if (res.status === 404) return null;
@@ -186,4 +190,13 @@ function toEvent(raw: Json): CoreEvent {
     tx_hash: raw.tx_hash === null || raw.tx_hash === undefined ? null : String(raw.tx_hash),
     block_index: raw.block_index === undefined ? undefined : Number(raw.block_index),
   };
+}
+
+/** fetch() only says "fetch failed"; the reason (ECONNREFUSED, timeout, ...) is in `cause`. */
+function describeFetchError(e: unknown): string {
+  const err = e as Error & { cause?: { code?: string; message?: string } };
+  if (err.name === "TimeoutError") return "timed out";
+  const cause = err.cause;
+  if (cause?.code) return `${cause.code}${cause.message ? ` (${cause.message})` : ""}`;
+  return cause?.message ?? err.message;
 }
