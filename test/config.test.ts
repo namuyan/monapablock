@@ -1,15 +1,32 @@
 import assert from "node:assert/strict";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import { loadConfig, redactConfig } from "../src/shared/config.ts";
+import { expandHome, loadConfig, redactConfig } from "../src/shared/config.ts";
 
 test("defaults depend on the network", () => {
+  const home = os.homedir();
   const main = loadConfig({});
   assert.equal(main.network, "mainnet");
   assert.equal(main.port, 4100);
-  assert.match(main.dbPath, /monapablock\.db$/);
+  assert.equal(main.coreUrl, "http://127.0.0.1:5030");
+  assert.equal(main.dataDir, path.join(home, ".monapablock", "mainnet"));
+  assert.equal(main.dbPath, path.join(home, ".monapablock", "mainnet", "monapablock.db"));
   const test4 = loadConfig({ MB_NETWORK: "testnet4" });
   assert.equal(test4.port, 14100);
-  assert.match(test4.dbPath, /monapablock\.testnet4\.db$/);
+  assert.equal(test4.coreUrl, "http://127.0.0.1:15030");
+  assert.equal(test4.dataDir, path.join(home, ".monapablock", "testnet4"));
+  const reg = loadConfig({ MB_NETWORK: "regtest" });
+  assert.equal(reg.coreUrl, "http://127.0.0.1:24000");
+  assert.equal(reg.port, 24200);
+});
+
+test("a leading ~ in MB_DATA_DIR is the home directory", () => {
+  assert.equal(expandHome("~/x/y", "/h"), path.join("/h", "x/y"));
+  assert.equal(expandHome("~", "/h"), "/h");
+  assert.equal(expandHome("/abs/~x", "/h"), "/abs/~x");
+  const c = loadConfig({ MB_DATA_DIR: "~/data" });
+  assert.equal(c.dataDir, path.join(os.homedir(), "data"));
 });
 
 test("invalid values are rejected", () => {

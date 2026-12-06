@@ -45,11 +45,11 @@ core 自体を reparse・rollback したとき（ブロックのハッシュは�
 | 変数                          | 既定値                                             | 内容                                                                 |
 | ----------------------------- | -------------------------------------------------- | -------------------------------------------------------------------- |
 | `MB_NETWORK`                  | `mainnet`                                          | `mainnet`・`testnet4`・`regtest`                                     |
-| `MB_DATA_DIR`                 | `./data`                                           | DB の置き場                                                          |
-| `MB_CORE_URL`                 | `http://127.0.0.1:4000`                            | counterparty-core（v11）の API。起動時に繋がらなければ繋がるまで待つ |
+| `MB_DATA_DIR` | `~/.monapablock/<network>` | DB の置き場（`~` は家のディレクトリに展開。network ごとに分ける） |
+| `MB_CORE_URL` | `http://127.0.0.1:5030`（testnet4 15030、regtest 24000） | counterparty-core（v11、Monaparty 版）の API v2。起動時に繋がらなければ繋がるまで待つ |
 | `MB_CORE_ZMQ_URL`             | なし                                               | core の ZMQ（新ブロックの合図だけに使う）                            |
 | `MB_POLL_INTERVAL_MS`         | `3000`                                             | ZMQ が無いときのポーリング間隔                                       |
-| `MB_HOST`・`MB_PORT`          | `127.0.0.1`・4100（testnet4 14100、regtest 24100） | 待ち受け（counterblock と同じ番号。並べて動かすときは変える）        |
+| `MB_HOST`・`MB_PORT` | `127.0.0.1`・4100（testnet4 14100、regtest 24200） | 待ち受け（4100・14100 は v9 の counterblock と同じ番号。並べて動かすときは変える） |
 | `MB_WORKERS`                  | `1`                                                | API のワーカー数                                                     |
 | `MB_TRUST_PROXY`              | `false`                                            | リバースプロキシ（Caddy など）の `X-Forwarded-For` を信用する        |
 | `MB_RPC_PATHS`                | `/,/api/,/_api,/_api/`                             | JSON-RPC を受けるパス                                                |

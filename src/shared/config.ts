@@ -1,5 +1,7 @@
+import os from "node:os";
 import path from "node:path";
 import {
+  DEFAULT_CORE_API_PORT,
   DEFAULT_MARKET_LIST_QUOTE_ASSETS,
   DEFAULT_QUOTE_ASSETS,
   DEFAULT_START_BLOCK,
@@ -48,7 +50,15 @@ export interface Config {
   ipfsApiUrl: string | null;
 }
 
-const DEFAULT_PORTS: Record<Network, number> = { mainnet: 4100, testnet4: 14100, regtest: 24100 };
+// regtest avoids 24100, the default RPC (API v1) port of counterparty-core on regtest
+const DEFAULT_PORTS: Record<Network, number> = { mainnet: 4100, testnet4: 14100, regtest: 24200 };
+
+/** Expand a leading "~" (shells do not expand it inside quotes or .env files). */
+export function expandHome(p: string, home: string = os.homedir()): string {
+  if (p === "~") return home;
+  if (p.startsWith("~/") || p.startsWith("~\\")) return path.join(home, p.slice(2));
+  return p;
+}
 
 type Env = Record<string, string | undefined>;
 
@@ -93,14 +103,13 @@ export function loadConfig(env: Env = process.env): Config {
     throw new Error(`MB_NETWORK must be one of ${NETWORKS.join(", ")}: ${network}`);
   }
   const net = network as Network;
-  const dataDir = path.resolve(str(env, "MB_DATA_DIR", "./data"));
-  const suffix = net === "mainnet" ? "" : `.${net}`;
-  const coreUrl = optStr(env, "MB_CORE_URL") ?? "http://127.0.0.1:4000";
+  const dataDir = path.resolve(expandHome(str(env, "MB_DATA_DIR", `~/.monapablock/${net}`)));
+  const coreUrl = optStr(env, "MB_CORE_URL") ?? `http://127.0.0.1:${DEFAULT_CORE_API_PORT[net]}`;
 
   return {
     network: net,
     dataDir,
-    dbPath: path.join(dataDir, `monapablock${suffix}.db`),
+    dbPath: path.join(dataDir, "monapablock.db"),
     logLevel: str(env, "MB_LOG_LEVEL", "info"),
     coreUrl,
     coreZmqUrl: optStr(env, "MB_CORE_ZMQ_URL"),

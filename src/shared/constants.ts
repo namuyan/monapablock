@@ -33,3 +33,10 @@ export const DEFAULT_START_BLOCK: Readonly<Record<Network, number>> = {
   testnet4: 79_400,
   regtest: 101,
 };
+
+/** counterparty-core (Monaparty fork) default API v2 port per network (lib/config.py). */
+export const DEFAULT_CORE_API_PORT: Readonly<Record<Network, number>> = {
+  mainnet: 5030,
+  testnet4: 15030,
+  regtest: 24000,
+};
