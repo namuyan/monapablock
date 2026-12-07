@@ -1,4 +1,5 @@
 import { BTC, XCP } from "../../shared/constants.ts";
+import { extInfoDoc } from "../../shared/extinfo.ts";
 import type { Json } from "../../shared/json.ts";
 import { btcSupply } from "../../shared/market.ts";
 import { cbNormalize } from "../../shared/pydecimal.ts";
@@ -273,6 +274,11 @@ function norm(v: number | bigint): number | bigint {
 }
 
 export const assetMethods: Record<string, MethodDef> = {
+  get_asset_extended_info: {
+    params: ["asset"],
+    required: ["asset"],
+    fn: (p, ctx) => (typeof p.asset === "string" ? extInfoDoc(db(ctx), p.asset) : null) ?? false,
+  },
   get_balance_history: {
     params: ["asset", "addresses", "normalize", "start_ts", "end_ts"],
     required: ["asset", "addresses"],

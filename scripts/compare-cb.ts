@@ -199,6 +199,15 @@ function builtinCases(): Case[] {
       params: {},
       unordered: ["@asset"],
     },
+    // the assets whose description is a .json URL (v9 fetched them long ago: errors may differ)
+    ...["RITOHLOCUS", "MPCHAIN", "BURNMONA", "BURNBTC", "A8852150285792335779", "MONADOUJIN"].map(
+      (a) => ({
+        name: `get_asset_extended_info.${a}`,
+        method: "get_asset_extended_info",
+        params: { asset: a },
+        ignore: ["errors"],
+      }),
+    ),
     ...tracked.map((a) => ({
       name: `get_asset_history.${a}`,
       method: "get_asset_history",

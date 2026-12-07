@@ -88,6 +88,8 @@ export interface Config {
   addrCacheMb: number;
   /** IPFS (kubo) HTTP API for extended asset info, e.g. http://127.0.0.1:5001 */
   ipfsApiUrl: string | null;
+  /** `index` fetches extended asset info (.json descriptions) once an hour. */
+  extInfoFetch: boolean;
 }
 
 // regtest avoids 24100, the default RPC (API v1) port of counterparty-core on regtest
@@ -189,6 +191,7 @@ export function loadConfig(env: Env = process.env): Config {
     addrCacheMb: Math.max(2, int(env, "MB_ADDR_CACHE_MB", 128)),
     backendRpcUrl: optStr(env, "MB_BACKEND_RPC_URL"),
     ipfsApiUrl: optStr(env, "MB_IPFS_API_URL"),
+    extInfoFetch: bool(env, "MB_EXTINFO_FETCH", true),
   };
 }
 

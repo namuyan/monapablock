@@ -29,9 +29,7 @@ export const DEPRECATED_METHODS = [
 ] as const;
 
 /** counterblock methods that are planned but not implemented yet (milestone in brackets). */
-export const PENDING_METHODS: Record<string, string> = {
-  get_asset_extended_info: "M5",
-};
+export const PENDING_METHODS: Record<string, string> = {};
 
 function deprecated(name: string): MethodDef {
   return {

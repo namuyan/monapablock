@@ -85,6 +85,9 @@ function prepareStatements(db: Db) {
     hasIssuance: db.prepare(
       `SELECT 1 FROM asset_history WHERE asset = ? AND event IN ('ASSET_ISSUANCE', 'ASSET_TRANSFER', 'RESET_ISSUANCE') LIMIT 1`,
     ),
+    insertDescription: db.prepare(
+      "INSERT INTO asset_descriptions (event_index, asset, description, block_index) VALUES (?, ?, ?, ?)",
+    ),
     insertOwner: db.prepare(
       "INSERT INTO asset_owners (event_index, asset, owner, block_index) VALUES (?, ?, ?, ?)",
     ),
@@ -178,7 +181,10 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
     ) {
       const asset = str(p.asset);
       if (asset !== null) {
-        if (ISSUANCE_EVENTS.has(e.event)) bookOwner(s, e, asset, height);
+        if (ISSUANCE_EVENTS.has(e.event)) {
+          bookDescription(s, e, asset, height);
+          bookOwner(s, e, asset, height);
+        }
         s.insertHistory.run(
           e.event_index,
           height,
@@ -222,6 +228,26 @@ function bookOwner(s: Statements, e: CoreEvent, asset: string, height: number): 
   const created = s.hasIssuance.get(asset) === undefined;
   const transferred = truthy(p.transfer) && !(truthy(p.locked) && isFungible(p));
   if (created || transferred) s.insertOwner.run(e.event_index, asset, issuer, height);
+}
+
+/**
+ * counterblock parse_issuance calls modify_extended_asset_info for the creating issuance and
+ * for a description change (quantity 0, neither a fungible lock nor a transfer).
+ */
+function bookDescription(s: Statements, e: CoreEvent, asset: string, height: number): void {
+  const p = e.params;
+  const created = s.hasIssuance.get(asset) === undefined;
+  const lock = truthy(p.locked) && isFungible(p);
+  const zero = String(p.quantity ?? 0) === "0";
+  if (created || (!lock && !truthy(p.transfer) && zero)) {
+    const d = p.description;
+    s.insertDescription.run(
+      e.event_index,
+      asset,
+      d === undefined || d === null ? null : String(d),
+      height,
+    );
+  }
 }
 
 interface LastBalance {

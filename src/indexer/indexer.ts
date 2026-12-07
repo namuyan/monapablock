@@ -6,13 +6,17 @@ import type { Logger } from "../shared/log.ts";
 import { fetchXcpSupply } from "../shared/market.ts";
 import { applyBlock, seedNativeAssets } from "./apply.ts";
 import { type Db, getMeta, getStoredBlock, lastBlock, rollbackTo, setMeta } from "./db.ts";
+import { fetchExtInfo } from "./extinfo-fetch.ts";
 import { compileMarketCaps } from "./marketcap.ts";
 
 export type IndexerConfig = Pick<
   Config,
   "network" | "pollIntervalMs" | "startBlock" | "maxReorgDepth"
 > &
-  Partial<Pick<Config, "quoteAssets">>;
+  Partial<Pick<Config, "quoteAssets" | "extInfoFetch" | "ipfsApiUrl">>;
+
+/** counterblock fetched extended asset info every hour. */
+const EXTINFO_INTERVAL_MS = 60 * 60 * 1000;
 
 export class IndexerError extends Error {
   constructor(message: string) {
@@ -36,6 +40,8 @@ export class Indexer {
   private readonly log: Logger;
   private readonly cfg: IndexerConfig;
   private coreHeight: number | null = null;
+  private extInfoAt = 0;
+  private extInfoRun: Promise<void> | null = null;
 
   constructor(db: Db, core: CoreClient, log: Logger, cfg: IndexerConfig) {
     this.db = db;
@@ -201,6 +207,21 @@ export class Indexer {
     this.log.info({ from: last + 1, to: tip, written, ms: Date.now() - started }, "market caps");
   }
 
+  /** Start the hourly extended asset info fetch in the background (not awaited). */
+  private startExtInfoFetch(): void {
+    if (this.cfg.extInfoFetch !== true || this.extInfoRun !== null) return;
+    if (Date.now() - this.extInfoAt < EXTINFO_INTERVAL_MS) return;
+    this.extInfoAt = Date.now();
+    this.extInfoRun = fetchExtInfo(this.db, { ipfsApiUrl: this.cfg.ipfsApiUrl ?? null }, this.log)
+      .then(() => undefined)
+      .catch((e: unknown) => {
+        this.log.warn({ err: (e as Error).message }, "extended asset info fetch failed");
+      })
+      .finally(() => {
+        this.extInfoRun = null;
+      });
+  }
+
   async run(signal: AbortSignal): Promise<void> {
     let backoff = 1000;
     // core may still be starting: retry transient errors here too
@@ -243,6 +264,7 @@ export class Indexer {
           }
         } else if (r === "caught_up") {
           await this.compileMarketCaps();
+          this.startExtInfoFetch();
           await sleep(this.cfg.pollIntervalMs, undefined, { signal }).catch(() => {});
         }
       } catch (e) {

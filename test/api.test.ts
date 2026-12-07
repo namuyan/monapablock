@@ -53,17 +53,12 @@ describe("JSON-RPC framework (counterblock compatible)", () => {
     assert.equal((r.body.error as Record<string, unknown>).code, -32602);
   });
 
-  it("returns Server error for removed and pending methods", async () => {
+  it("returns Server error for removed methods", async () => {
     const api = testApi([coreRoot()]);
     const removed = await rpc(api, "get_preferences", { wallet_id: "x" });
     const err = removed.body.error as Record<string, Record<string, unknown>>;
     assert.equal(err.code, -32000);
     assert.match(String(err.data?.message), /removed/);
-    const pending = await rpc(api, "get_asset_extended_info", { asset: "XMP" });
-    assert.match(
-      String((pending.body.error as Record<string, Record<string, unknown>>).data?.message),
-      /M5/,
-    );
   });
 
   it("is_ready has counterblock's keys", async () => {

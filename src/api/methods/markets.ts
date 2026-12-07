@@ -1,4 +1,5 @@
 import { BTC, XCP } from "../../shared/constants.ts";
+import { extInfoDoc } from "../../shared/extinfo.ts";
 import { type Json, parseJson } from "../../shared/json.ts";
 import {
   btc,
@@ -230,7 +231,7 @@ async function getMarketInfo(ctx: ApiContext, p: Record<string, Json>) {
   const assets = p.assets;
   if (!Array.isArray(assets)) throw new RpcError("assets must be a list");
   const wanted = new Set(assets.map(String));
-  // no extended asset info yet (M5): counterblock then sets the four fields to ''
+  // counterblock fills these only for a document marked `processed`, which nothing ever set
   return (await allAssetMarketInfo(ctx))
     .filter((a) => wanted.has(a.asset))
     .map((a) => ({
@@ -253,7 +254,13 @@ async function getMarketInfoLeaderboard(ctx: ApiContext, p: Record<string, Json>
       )
       .slice(0, Math.max(0, limit))
       .filter((a) => a[price])
-      .map((a) => ({ ...a, extended_image: "", extended_description: "", extended_website: "" }));
+      // counterblock leaves out the fields for an asset with an extended info document
+      // (it waits for fields that are never set) and sets them to '' for the others
+      .map((a) =>
+        extInfoDoc(db(ctx), a.asset) !== null
+          ? { ...a }
+          : { ...a, extended_image: "", extended_description: "", extended_website: "" },
+      );
   return {
     [xcp]: top(`market_cap_in_${xcp}`, `price_in_${xcp}`),
     [btc]: top(`market_cap_in_${btc}`, `price_in_${btc}`),
@@ -726,7 +733,7 @@ async function getMarketsList(ctx: ApiContext, p: Record<string, Json>) {
       base_divisibility: supplyOf(sup, pair.base_asset)[1],
       quote_divisibility: supplyOf(sup, pair.quote_asset)[1],
       market_cap: D(supply).mul(PyDec.parse(price)).toFixed(4),
-      with_image: false, // extended asset info is M5
+      with_image: extInfoDoc(db(ctx), pair.base_asset)?.info_data.valid_image ? true : false,
     };
     if (market.base_asset === XCP && market.quote_asset === BTC) markets.unshift(market);
     else markets.push(market);
@@ -775,7 +782,7 @@ async function getMarketDetails(ctx: ApiContext, p: Record<string, Json>) {
     buy_orders: orders.filter((o) => o.type === "BUY").sort((a, b) => -byPrice(a, b)),
     sell_orders: orders.filter((o) => o.type === "SELL").sort(byPrice),
     last_trades: await getMarketTrades(ctx, { asset1: base, asset2: quote }),
-    base_asset_infos: false, // extended asset info is M5
+    base_asset_infos: extInfoDoc(db(ctx), base)?.info_data ?? false,
   };
 }
 
