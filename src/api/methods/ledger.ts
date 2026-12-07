@@ -1,6 +1,7 @@
 import { BTC, XCP } from "../../shared/constants.ts";
 import type { Json } from "../../shared/json.ts";
 import { cbFixed8, cbNormalize } from "../../shared/pydecimal.ts";
+import { trackedLongname } from "../../shared/tracked.ts";
 import type { ApiContext } from "../context.ts";
 import { type MethodDef, RpcError } from "../jsonrpc.ts";
 import { asInt, asOptString, asStringList, pathSafe } from "./params.ts";
@@ -61,7 +62,7 @@ async function getNormalizedBalances(ctx: ApiContext, addresses: string[]) {
         quantity: intOut(quantity),
         normalized_quantity: cbNormalize(quantity, divisible),
         owner,
-        asset_longname: (row.asset_longname ?? null) as Json,
+        asset_longname: longnameOf(ctx, String(row.asset), row.asset_longname),
       });
     }
   }
@@ -116,6 +117,12 @@ async function getEscrowedBalances(ctx: ApiContext, addresses: string[]) {
   return result;
 }
 
+/** counterblock's tracked longname when monapablock.db has the asset, else API v2's. */
+function longnameOf(ctx: ApiContext, asset: string, v2: Json | undefined): Json {
+  const local = ctx.db === null ? undefined : trackedLongname(ctx.db, asset);
+  return local === undefined ? (v2 ?? null) : local;
+}
+
 function burnRow(b: Row) {
   return {
     tx_index: b.tx_index,
@@ -153,7 +160,7 @@ async function getBurns(ctx: ApiContext, p: Record<string, Json>) {
   return { data, total: data.length };
 }
 
-function dispenseRow(d: Row) {
+function dispenseRow(ctx: ApiContext, d: Row) {
   const dispenser = (d.dispenser ?? {}) as Row;
   const info = (d.asset_info ?? {}) as Row;
   const satoshirate = big(dispenser.satoshirate);
@@ -176,7 +183,7 @@ function dispenseRow(d: Row) {
     timestamp: d.block_time ?? null,
     btc_quantity: cbFixed8(mustGive * satoshirate),
     quantity: cbFixed8(giveQuantity, info.divisible === undefined ? true : info.divisible === true),
-    asset_longname: (info.asset_longname ?? null) as Json,
+    asset_longname: longnameOf(ctx, String(d.asset), info.asset_longname),
     dispenser: d.dispenser_tx_hash,
     give_quantity: intOut(giveQuantity),
   };
@@ -213,7 +220,7 @@ async function getDispenses(ctx: ApiContext, p: Record<string, Json>) {
       Number(a.tx_index) - Number(b.tx_index) ||
       Number(a.dispense_index ?? 0) - Number(b.dispense_index ?? 0),
   );
-  const data = rows.slice(offset, offset + limit).map(dispenseRow);
+  const data = rows.slice(offset, offset + limit).map((d) => dispenseRow(ctx, d));
   return { data, total: data.length };
 }
 

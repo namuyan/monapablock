@@ -9,6 +9,7 @@ import {
 import { txStatsCategory } from "../shared/events.ts";
 import { type Json, parseJson, stringifyJson } from "../shared/json.ts";
 import { CB_PREC, cbNormalize, D } from "../shared/pydecimal.ts";
+import { isFungible } from "../shared/tracked.ts";
 import type { Db } from "./db.ts";
 
 /** v9 "issuances" messages (counterblock parse_issuance). */
@@ -162,7 +163,13 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
     if (e.event === "ASSET_ISSUANCE" && str(p.status) === "valid") {
       const asset = str(p.asset);
       if (asset !== null)
-        s.insertAsset.run(asset, str(p.asset_longname), truthy(p.divisible) ? 1 : 0, height);
+        // counterblock tracked_assets: a non-fungible asset's longname is its asset group
+        s.insertAsset.run(
+          asset,
+          isFungible(p) ? str(p.asset_longname) : null,
+          truthy(p.divisible) ? 1 : 0,
+          height,
+        );
     }
 
     if (
@@ -194,6 +201,12 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
       s.upsertTxStats.run(height, time, category);
       stats.txStats++;
     }
+    // v9 logged every INSERT as a message; Monaparty's assetgroups row (one per non-fungible
+    // issuance, invalid ones too) is a raw insert without an event in v11
+    if (e.event === "ASSET_ISSUANCE" && !isFungible(p)) {
+      s.upsertTxStats.run(height, time, "assetgroups");
+      stats.txStats++;
+    }
   }
   return stats;
 }
@@ -207,7 +220,7 @@ function bookOwner(s: Statements, e: CoreEvent, asset: string, height: number): 
   const issuer = str(p.issuer);
   if (issuer === null) return;
   const created = s.hasIssuance.get(asset) === undefined;
-  const transferred = truthy(p.transfer) && !(truthy(p.locked) && truthy(p.fungible));
+  const transferred = truthy(p.transfer) && !(truthy(p.locked) && isFungible(p));
   if (created || transferred) s.insertOwner.run(e.event_index, asset, issuer, height);
 }
 

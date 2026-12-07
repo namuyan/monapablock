@@ -180,20 +180,13 @@ async function getAssetsInfo(ctx: ApiContext, p: Record<string, Json>) {
 }
 
 function getAssetsNamesAndLongnames(ctx: ApiContext) {
-  const rows = db(ctx)
+  // assets.asset_longname is null for non-fungible assets (schema 5), like tracked_assets
+  return db(ctx)
     .prepare(
-      `SELECT a.asset, a.asset_longname,
-         (SELECT json_extract(h.params, '$.fungible') FROM asset_history h
-          WHERE h.asset = a.asset AND h.event IN ('ASSET_ISSUANCE', 'ASSET_TRANSFER', 'RESET_ISSUANCE')
-          ORDER BY h.event_index LIMIT 1) AS fungible
-       FROM assets a
-       ORDER BY CASE a.asset WHEN '${XCP}' THEN 0 WHEN '${BTC}' THEN 1 ELSE 2 END, a.rowid`,
+      `SELECT asset, asset_longname FROM assets
+       ORDER BY CASE asset WHEN '${XCP}' THEN 0 WHEN '${BTC}' THEN 1 ELSE 2 END, rowid`,
     )
-    .all() as { asset: string; asset_longname: string | null; fungible: number | null }[];
-  return rows.map((r) => ({
-    asset: r.asset,
-    asset_longname: r.fungible === 0 ? null : r.asset_longname,
-  }));
+    .all() as { asset: string; asset_longname: string | null }[];
 }
 
 function getOwnedAssets(ctx: ApiContext, p: Record<string, Json>) {

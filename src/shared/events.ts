@@ -60,7 +60,8 @@ export const EVENT_TO_MESSAGE: Readonly<Record<string, MessageKind>> = {
 /**
  * counterblock transaction_stats.parse_insert: inserts are counted per category
  * except these. Categories that v9 never emitted are excluded as well.
- * TODO(M4): confirm against the stored counterblock data (test/golden).
+ * Confirmed against the public counterblock (2026-12-07). Monaparty's "assetgroups"
+ * inserts have no v11 event and are counted in applyBlock.
  */
 const TX_STATS_EXCLUDED = new Set([
   "debits",

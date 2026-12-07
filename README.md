@@ -92,7 +92,7 @@ core 自体を reparse・rollback したとき（ブロックのハッシュは�
 
 DEX の約定（`trades` 表、スキーマ 2）は取り込み時に作ります。時価総額の履歴（`marketcap_history`、スキーマ 3）は `index` が先端に追いついたときに約定から作ります（作り直しは不要）。counterblock が 10・30 分ごとに壁時計で計算していた市場の集計は、ブロックごとに先端のブロック時刻を「今」として計算します。スキーマ 2 より前に取り込んだ DB では、それまでのブロックの約定がありません（`index` の起動時に警告）。`reindex` してから `index` で作り直してください。
 
-資産の所有者（`asset_owners`、スキーマ 4）は、スキーマ 4 に上げるときに発行の履歴から作ります。`get_balance_history` の正規化した残高は counterblock と同じく credit・debit ごとに浮動小数で足したもの（スキーマ 4 の列）で、スキーマ 4 より前に取り込んだ行は `new_balance` を正規化した値で代わりに返します。counterblock と同じ値にするには `reindex` してから `index` で作り直してください。
+資産の所有者（`asset_owners`、スキーマ 4）は、スキーマ 4 に上げるときに発行の履歴から作ります。`get_balance_history` の正規化した残高は counterblock と同じく credit・debit ごとに浮動小数で足したもの（スキーマ 4 の列）で、スキーマ 4 より前に取り込んだ行は `new_balance` を正規化した値で代わりに返します。counterblock と同じ値にするには `reindex` してから `index` で作り直してください。スキーマ 5 では、非代替（NFT）の資産の `asset_longname` を counterblock と同じく null にします（アセットグループの名前は持たない）。
 
 ## 設定（環境変数）
 

@@ -55,6 +55,11 @@ function truthy(v: Json | undefined): boolean {
   return v !== undefined && v !== null && v !== false && v !== 0 && v !== 0n && v !== "";
 }
 
+/** Monaparty's flag; an issuance without it (upstream Counterparty) is fungible. */
+export function isFungible(p: Record<string, Json>): boolean {
+  return p.fungible === undefined || truthy(p.fungible);
+}
+
 function str(v: Json | undefined): string | null {
   return v === undefined || v === null ? null : String(v);
 }
@@ -77,7 +82,7 @@ export function replayTracked(asset: string, rows: IssuanceRow[]): TrackedVersio
     const cur = versions.at(-1);
     const at = { _at_block: row.block_index, _at_block_time: row.block_time * 1000 };
     const quantity = big(m.quantity);
-    if (cur !== undefined && truthy(m.locked) && truthy(m.fungible)) {
+    if (cur !== undefined && truthy(m.locked) && isFungible(m)) {
       versions.push({ ...cur, ...at, _change_type: "locked", locked: true });
     } else if (cur !== undefined && truthy(m.transfer)) {
       versions.push({ ...cur, ...at, _change_type: "transferred", owner: str(m.issuer) });
@@ -90,7 +95,7 @@ export function replayTracked(asset: string, rows: IssuanceRow[]): TrackedVersio
       });
     } else if (cur === undefined) {
       // (counterblock asserts on a first issuance that locks or transfers; treat it as created)
-      const fungible = truthy(m.fungible);
+      const fungible = isFungible(m);
       const divisible = truthy(m.divisible);
       versions.push({
         _change_type: "created",
@@ -177,4 +182,15 @@ function safeInt(v: bigint): number | bigint {
 
 function safeNum(v: number | bigint): number | bigint {
   return typeof v === "bigint" ? safeInt(v) : v;
+}
+
+/**
+ * counterblock's tracked asset_longname (null for MONA, XMP and non-fungible assets);
+ * undefined when the asset is not tracked.
+ */
+export function trackedLongname(db: Db, asset: string): string | null | undefined {
+  const r = db.prepare("SELECT asset_longname FROM assets WHERE asset = ?").get(asset) as
+    | { asset_longname: string | null }
+    | undefined;
+  return r === undefined ? undefined : r.asset_longname;
 }

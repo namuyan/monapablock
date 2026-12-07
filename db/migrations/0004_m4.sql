@@ -34,7 +34,7 @@ WHERE h.event IN ('ASSET_ISSUANCE', 'ASSET_TRANSFER', 'RESET_ISSUANCE')
       coalesce(json_extract(h.params, '$.transfer'), 0) != 0
       AND NOT (
         coalesce(json_extract(h.params, '$.locked'), 0) != 0
-        AND coalesce(json_extract(h.params, '$.fungible'), 0) != 0
+        AND coalesce(json_extract(h.params, '$.fungible'), 1) != 0
       )
     )
   );

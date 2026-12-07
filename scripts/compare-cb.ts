@@ -218,7 +218,7 @@ function builtinCases(): Case[] {
       {
         method: "get_dispenses",
         params: { address: addr },
-        ignore: ["*.remaining"],
+        ignore: ["data.*.remaining"],
         note: "remaining is null",
       },
       { method: "get_pubkey_for_address", params: { address: addr } },

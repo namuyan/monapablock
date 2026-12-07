@@ -135,6 +135,45 @@ describe("M4 indexing", () => {
     );
   });
 
+  it("keeps no longname for non-fungible assets (schema 5 clears old rows)", () => {
+    const db = openDb(":memory:");
+    seedNativeAssets(db);
+    history(db);
+    const longnames = (d: Db) =>
+      d
+        .prepare("SELECT asset, asset_longname FROM assets WHERE block_index > 0 ORDER BY asset")
+        .all();
+    const expected = [
+      { asset: "A100", asset_longname: null },
+      { asset: "A200", asset_longname: "REALCOIN.SUB" },
+      { asset: "REALCOIN", asset_longname: null },
+    ];
+    assert.deepEqual(longnames(db), expected);
+    const old = openDbAt(4);
+    seedNativeAssets3(old);
+    for (const table of ["blocks", "asset_history"]) {
+      for (const row of db.prepare(`SELECT * FROM ${table} WHERE block_index > 0`).all() as Record<
+        string,
+        unknown
+      >[]) {
+        const cols = Object.keys(row);
+        old
+          .prepare(
+            `INSERT INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`,
+          )
+          .run(...Object.values(row));
+      }
+    }
+    // schema 4 stored the v11 longname of the first issuance, non-fungible or not
+    old
+      .prepare(
+        "INSERT INTO assets VALUES ('REALCOIN', NULL, 0, 100), ('A100', 'GROUP', 0, 103), ('A200', 'REALCOIN.SUB', 1, 103)",
+      )
+      .run();
+    migrate(old);
+    assert.deepEqual(longnames(old), expected);
+  });
+
   it("sums normalized balances message by message like counterblock", () => {
     const db = openDb(":memory:");
     seedNativeAssets(db);
@@ -329,6 +368,16 @@ describe("M4 methods", () => {
     })) as { name: string; data: [number, number][] }[];
     const day = (h: number) => Math.floor((T0 + (h - 100) * DAY) / DAY) * DAY * 1000;
     assert.deepEqual(r, [
+      {
+        // Monaparty's assetgroups insert (one per non-fungible issuance) was a v9 message
+        name: "assetgroups",
+        data: [
+          [day(100), 0],
+          [day(101), 0],
+          [day(102), 0],
+          [day(103), 1],
+        ],
+      },
       {
         name: "issuances",
         data: [
