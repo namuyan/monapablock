@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { calculatePrice } from "../src/api/methods/dex.ts";
-import { cbNormalize, unitPrice } from "../src/indexer/apply.ts";
-import { D, PyDec } from "../src/shared/pydecimal.ts";
+import { unitPrice } from "../src/indexer/apply.ts";
+import { cbFixed8, cbNormalize, D, PyDec } from "../src/shared/pydecimal.ts";
 
 // Expected values were produced by CPython's decimal with counterblock's context
 // (prec=8, ROUND_HALF_EVEN).
@@ -42,4 +42,10 @@ test("calculate_price rounds down for BUY and up for SELL", () => {
   assert.equal(calculatePrice(3n, 10n, false, true, "SELL"), "0.00000004");
   assert.equal(calculatePrice(7n, 123456789n, true, true, "SELL"), "17636685.00000000");
   assert.equal(calculatePrice(7n, 123456789n, true, true, "BUY"), "17636684.00000000");
+});
+
+test("burn and dispense amounts are formatted from the 8-digit normalized float", () => {
+  assert.equal(cbFixed8(14394799999n), "143.94800000");
+  assert.equal(cbFixed8(119899000n), "1.19899000");
+  assert.equal(cbFixed8(5n, false), "5.00000000");
 });

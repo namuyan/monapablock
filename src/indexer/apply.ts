@@ -8,7 +8,7 @@ import {
 } from "../shared/constants.ts";
 import { txStatsCategory } from "../shared/events.ts";
 import { type Json, parseJson, stringifyJson } from "../shared/json.ts";
-import { CB_PREC, D } from "../shared/pydecimal.ts";
+import { CB_PREC, cbNormalize, D } from "../shared/pydecimal.ts";
 import type { Db } from "./db.ts";
 
 /** Events that go to asset_history (counterblock tracks issuances, transfers and destructions). */
@@ -279,12 +279,6 @@ function bookTrade(s: Statements, e: CoreEvent, height: number, time: number): b
 function divisible(s: Statements, asset: string): boolean | null {
   const row = s.getAsset.get(asset) as { divisible: number } | undefined;
   return row === undefined ? null : row.divisible === 1;
-}
-
-/** counterblock blockchain.normalize_quantity under its 8-digit context. */
-export function cbNormalize(quantity: bigint, divisible: boolean): number | bigint {
-  if (!divisible) return quantity;
-  return D(quantity).div(D(100_000_000n), CB_PREC).toNumber();
 }
 
 /** float((D(a) / D(b)).quantize(8 places, ROUND_HALF_EVEN)) as counterblock prices trades. */

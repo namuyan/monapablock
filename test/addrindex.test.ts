@@ -285,3 +285,33 @@ describe("AddrIndexer", () => {
     await assert.rejects(ix.init(), AddrIndexError);
   });
 });
+
+it("schema 1 is upgraded and utxo lookups need no sort", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const Database = (await import("better-sqlite3")).default;
+  const dir = mkdtempSync(join(tmpdir(), "mb-addr-"));
+  try {
+    const file = join(dir, "addrindex.db");
+    openAddrDb(file).close();
+    const old = new Database(file);
+    old.exec(
+      "DROP INDEX utxo_script_height; CREATE INDEX utxo_script_key ON utxo (script_key); PRAGMA user_version = 1;",
+    );
+    old.close();
+    const db = openAddrDb(file);
+    assert.equal(Number(db.pragma("user_version", { simple: true })), 2);
+    const plan = db
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT txid, vout, value, height FROM utxo WHERE script_key = ? ORDER BY height, txid, vout",
+      )
+      .all(Buffer.alloc(16)) as { detail: string }[];
+    const text = plan.map((p) => p.detail).join(" | ");
+    assert.match(text, /utxo_script_height/);
+    assert.doesNotMatch(text, /TEMP B-TREE/);
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1,7 +1,6 @@
-import { normalizeQuantity } from "../../shared/assets.ts";
 import { BTC, XCP } from "../../shared/constants.ts";
 import type { Json } from "../../shared/json.ts";
-import { fixed8 } from "../../shared/pyfmt.ts";
+import { cbFixed8, cbNormalize } from "../../shared/pydecimal.ts";
 import type { ApiContext } from "../context.ts";
 import { type MethodDef, RpcError } from "../jsonrpc.ts";
 import { asInt, asOptString, asStringList, pathSafe } from "./params.ts";
@@ -60,7 +59,7 @@ async function getNormalizedBalances(ctx: ApiContext, addresses: string[]) {
         address,
         asset: row.asset,
         quantity: intOut(quantity),
-        normalized_quantity: normalizeQuantity(quantity, divisible),
+        normalized_quantity: cbNormalize(quantity, divisible),
         owner,
         asset_longname: (row.asset_longname ?? null) as Json,
       });
@@ -123,8 +122,8 @@ function burnRow(b: Row) {
     tx_hash: b.tx_hash,
     block_index: b.block_index,
     source: b.source,
-    burned: fixed8(big(b.burned)),
-    earned: fixed8(big(b.earned)),
+    burned: cbFixed8(big(b.burned)),
+    earned: cbFixed8(big(b.earned)),
     status: b.status,
     timestamp: b.block_time ?? null,
   };
@@ -174,8 +173,8 @@ function dispenseRow(d: Row) {
     actually_given: d.dispense_quantity,
     satoshirate: intOut(satoshirate),
     timestamp: d.block_time ?? null,
-    btc_quantity: fixed8(mustGive * satoshirate),
-    quantity: fixed8(giveQuantity, info.divisible === undefined ? true : info.divisible === true),
+    btc_quantity: cbFixed8(mustGive * satoshirate),
+    quantity: cbFixed8(giveQuantity, info.divisible === undefined ? true : info.divisible === true),
     asset_longname: (info.asset_longname ?? null) as Json,
     dispenser: d.dispenser_tx_hash,
     give_quantity: intOut(giveQuantity),

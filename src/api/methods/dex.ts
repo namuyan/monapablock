@@ -1,8 +1,7 @@
-import { cbNormalize } from "../../indexer/apply.ts";
 import { assetsToAssetPair } from "../../shared/assets.ts";
 import { BTC, ORDER_BTC_DUST_LIMIT_CUTOFF, UNIT, XCP } from "../../shared/constants.ts";
 import type { Json } from "../../shared/json.ts";
-import { CB_PREC, D, PyDec, type Rounding } from "../../shared/pydecimal.ts";
+import { CB_PREC, cbNormalize, D, PyDec, type Rounding } from "../../shared/pydecimal.ts";
 import type { ApiContext } from "../context.ts";
 import { type MethodDef, RpcError } from "../jsonrpc.ts";
 import { asInt, asOptString, asString, pathSafe, truthy } from "./params.ts";

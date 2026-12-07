@@ -11,7 +11,14 @@ import Database from "better-sqlite3";
 
 export type AddrDb = Database.Database;
 
-export const ADDR_SCHEMA_VERSION = 1;
+export const ADDR_SCHEMA_VERSION = 2;
+
+/** Upgrades from older schemas, keyed by the version they produce. */
+const UPGRADES: Record<number, string> = {
+  // utxo lookups return oldest first: (script_key, height) plus the primary key (txid, vout)
+  // that SQLite appends to every index covers ORDER BY height, txid, vout without a sort.
+  2: "DROP INDEX IF EXISTS utxo_script_key; CREATE INDEX utxo_script_height ON utxo (script_key, height);",
+};
 
 const SCHEMA = `
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -31,7 +38,7 @@ CREATE TABLE utxo (
   height INTEGER NOT NULL,
   PRIMARY KEY (txid, vout)
 ) WITHOUT ROWID;
-CREATE INDEX utxo_script_key ON utxo (script_key);
+CREATE INDEX utxo_script_height ON utxo (script_key, height);
 -- Newest transactions per script (trimmed to MB_ADDR_HISTORY, ties at the cut are kept).
 CREATE TABLE history (
   script_key BLOB NOT NULL,
@@ -70,7 +77,8 @@ export function openAddrDb(file: string, options: AddrOpenOptions = {}): AddrDb 
   if (options.cacheMb) db.pragma(`cache_size = -${options.cacheMb * 1024}`);
   const version = Number(db.pragma("user_version", { simple: true }));
   if (readonly) {
-    if (version !== ADDR_SCHEMA_VERSION) {
+    // version 1 differs only in an index, so readers accept it while `addrindex` upgrades
+    if (version !== ADDR_SCHEMA_VERSION && version !== 1) {
       throw new Error(`addrindex schema ${version} does not match ${ADDR_SCHEMA_VERSION}`);
     }
     return db;
@@ -80,6 +88,15 @@ export function openAddrDb(file: string, options: AddrOpenOptions = {}): AddrDb 
   if (version === 0) {
     db.transaction(() => {
       db.exec(SCHEMA);
+      db.pragma(`user_version = ${ADDR_SCHEMA_VERSION}`);
+    })();
+  } else if (version >= 1 && version < ADDR_SCHEMA_VERSION) {
+    db.transaction(() => {
+      for (let v = version + 1; v <= ADDR_SCHEMA_VERSION; v++) {
+        const sql = UPGRADES[v];
+        if (sql === undefined) throw new Error(`no upgrade of addrindex schema to ${v}`);
+        db.exec(sql);
+      }
       db.pragma(`user_version = ${ADDR_SCHEMA_VERSION}`);
     })();
   } else if (version !== ADDR_SCHEMA_VERSION) {

@@ -178,3 +178,20 @@ function roundDiv(num: bigint, den: bigint, rounding: Rounding): bigint {
 export function D(v: bigint | number | PyDec): PyDec {
   return PyDec.from(v);
 }
+
+/**
+ * counterblock blockchain.normalize_quantity under its 8-digit context: indivisible
+ * quantities stay integers, divisible ones are float(D(q) / D(10^8)) with 8 significant
+ * digits (e.g. 14394799999 -> 143.948; confirmed against the public counterblock).
+ */
+export function cbNormalize(quantity: bigint, divisible: boolean): number | bigint {
+  if (!divisible) return quantity;
+  return D(quantity).div(D(100_000_000n), CB_PREC).toNumber();
+}
+
+/** '{:.8f}'.format(normalize_quantity(q, divisible)) as counterblock writes burns and dispenses. */
+export function cbFixed8(quantity: bigint, divisible = true): string {
+  const n = cbNormalize(quantity, divisible);
+  // format() of an int goes through float, like Python's 'f' presentation
+  return D(typeof n === "bigint" ? Number(n) : n).toFixed(8, "HALF_EVEN");
+}

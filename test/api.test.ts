@@ -277,7 +277,8 @@ describe("ledger methods", () => {
     const r = await rpc(api, "get_burns", { address: "MRW5o6cGHHjFKJpq1ALfVuQwYzWWxD1HiE" });
     const res = r.body.result as { data: Record<string, unknown>[]; total: number };
     assert.equal(res.data[0]?.burned, "1.19899000");
-    assert.equal(res.data[0]?.earned, "1199.52526339");
+    // normalize_quantity runs in counterblock's 8-significant-digit decimal context
+    assert.equal(res.data[0]?.earned, "1199.52530000");
     assert.equal(res.data[0]?.timestamp, 1512354692);
   });
 
