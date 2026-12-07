@@ -1,7 +1,14 @@
 import type { CoreBlock, CoreEvent } from "../core-client/client.ts";
-import { BTC, XCP } from "../shared/constants.ts";
+import { assetsToAssetPair } from "../shared/assets.ts";
+import {
+  BTC,
+  DEFAULT_QUOTE_ASSETS,
+  ORDER_BTC_DUST_LIMIT_CUTOFF,
+  XCP,
+} from "../shared/constants.ts";
 import { txStatsCategory } from "../shared/events.ts";
-import { type Json, stringifyJson } from "../shared/json.ts";
+import { type Json, parseJson, stringifyJson } from "../shared/json.ts";
+import { CB_PREC, D } from "../shared/pydecimal.ts";
 import type { Db } from "./db.ts";
 
 /** Events that go to asset_history (counterblock tracks issuances, transfers and destructions). */
@@ -33,6 +40,7 @@ export interface ApplyStats {
   balanceChanges: number;
   assetHistory: number;
   txStats: number;
+  trades: number;
 }
 
 /**
@@ -70,6 +78,18 @@ function prepareStatements(db: Db) {
          WHERE address = ? AND asset = ? ORDER BY block_index DESC LIMIT 1`,
       )
       .safeIntegers(true),
+    getAsset: db.prepare("SELECT divisible FROM assets WHERE asset = ?"),
+    insertMonaMatch: db.prepare(
+      "INSERT OR REPLACE INTO mona_order_matches (id, block_index, params) VALUES (?, ?, ?)",
+    ),
+    getMonaMatch: db.prepare("SELECT params FROM mona_order_matches WHERE id = ?"),
+    insertTrade: db.prepare(
+      `INSERT INTO trades (message_index, block_index, block_time, order_match_id,
+         order_match_tx0_index, order_match_tx1_index, order_match_tx0_address, order_match_tx1_address,
+         base_asset, quote_asset, base_quantity, quote_quantity,
+         base_quantity_normalized, quote_quantity_normalized, unit_price, unit_price_inverse)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ),
     insertBalance: db.prepare(
       `INSERT INTO balance_changes (address, asset, block_index, block_time, quantity, new_balance)
        VALUES (?, ?, ?, ?, ?, ?)`,
@@ -100,6 +120,7 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
     balanceChanges: 0,
     assetHistory: 0,
     txStats: 0,
+    trades: 0,
   };
   const { block_index: height, block_time: time } = block;
 
@@ -152,6 +173,10 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
       }
     }
 
+    if (e.event === "ORDER_MATCH" || e.event === "ORDER_MATCH_UPDATE") {
+      if (bookTrade(s, e, height, time)) stats.trades++;
+    }
+
     const category = txStatsCategory(e.event);
     if (category !== null) {
       s.upsertTxStats.run(height, time, category);
@@ -178,4 +203,91 @@ function applyBalanceChange(
     const prev = last?.new_balance ?? 0n;
     s.insertBalance.run(address, asset, height, time, delta, prev + delta);
   }
+}
+
+function matchId(p: Record<string, Json>): string {
+  return `${str(p.tx0_hash)}_${str(p.tx1_hash)}`;
+}
+
+/**
+ * counterblock modules/dex parse_trade_book: a trade is an order match without MONA
+ * (completed when inserted) or a MONA match updated to completed (its MONAPAY). MONA
+ * matches are kept in mona_order_matches until then. Returns true if a trade was written.
+ */
+function bookTrade(s: Statements, e: CoreEvent, height: number, time: number): boolean {
+  const p = e.params;
+  let match: Record<string, Json>;
+  if (e.event === "ORDER_MATCH") {
+    if (p.forward_asset === BTC || p.backward_asset === BTC) {
+      s.insertMonaMatch.run(matchId(p), height, stringifyJson(p));
+      return false;
+    }
+    if (str(p.status) !== "completed") return false;
+    match = p;
+  } else {
+    if (str(p.status) !== "completed") return false;
+    const id = str(p.order_match_id) ?? str(p.id);
+    const row =
+      id === null ? undefined : (s.getMonaMatch.get(id) as { params: string } | undefined);
+    if (row === undefined) return false; // matched before the start block
+    match = parseJson(row.params) as Record<string, Json>;
+  }
+
+  const forwardAsset = String(match.forward_asset);
+  const backwardAsset = String(match.backward_asset);
+  const forwardQuantity = toBigInt(match.forward_quantity, "forward_quantity");
+  const backwardQuantity = toBigInt(match.backward_quantity, "backward_quantity");
+  if (
+    (forwardAsset === BTC && forwardQuantity <= ORDER_BTC_DUST_LIMIT_CUTOFF) ||
+    (backwardAsset === BTC && backwardQuantity <= ORDER_BTC_DUST_LIMIT_CUTOFF)
+  ) {
+    return false;
+  }
+  const forwardDivisible = divisible(s, forwardAsset);
+  const backwardDivisible = divisible(s, backwardAsset);
+  if (forwardDivisible === null || backwardDivisible === null) return false;
+
+  const { base, quote } = assetsToAssetPair(forwardAsset, backwardAsset, DEFAULT_QUOTE_ASSETS);
+  const forwardIsBase = forwardAsset === base;
+  const forwardNorm = cbNormalize(forwardQuantity, forwardDivisible);
+  const backwardNorm = cbNormalize(backwardQuantity, backwardDivisible);
+  const baseNorm = forwardIsBase ? forwardNorm : backwardNorm;
+  const quoteNorm = forwardIsBase ? backwardNorm : forwardNorm;
+  if (D(baseNorm).isZero() || D(quoteNorm).isZero()) return false;
+
+  s.insertTrade.run(
+    e.event_index,
+    height,
+    time,
+    matchId(match),
+    toBigInt(match.tx0_index, "tx0_index"),
+    toBigInt(match.tx1_index, "tx1_index"),
+    str(match.tx0_address),
+    str(match.tx1_address),
+    base,
+    quote,
+    forwardIsBase ? forwardQuantity : backwardQuantity,
+    forwardIsBase ? backwardQuantity : forwardQuantity,
+    baseNorm,
+    quoteNorm,
+    unitPrice(quoteNorm, baseNorm),
+    unitPrice(baseNorm, quoteNorm),
+  );
+  return true;
+}
+
+function divisible(s: Statements, asset: string): boolean | null {
+  const row = s.getAsset.get(asset) as { divisible: number } | undefined;
+  return row === undefined ? null : row.divisible === 1;
+}
+
+/** counterblock blockchain.normalize_quantity under its 8-digit context. */
+export function cbNormalize(quantity: bigint, divisible: boolean): number | bigint {
+  if (!divisible) return quantity;
+  return D(quantity).div(D(100_000_000n), CB_PREC).toNumber();
+}
+
+/** float((D(a) / D(b)).quantize(8 places, ROUND_HALF_EVEN)) as counterblock prices trades. */
+export function unitPrice(a: number | bigint, b: number | bigint): number {
+  return D(a).div(D(b), CB_PREC).quantize(-8, "HALF_EVEN").toNumber();
 }

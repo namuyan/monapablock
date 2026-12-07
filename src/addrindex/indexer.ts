@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { JsonRpcClient } from "../api/upstreams.ts";
 import { hash160, p2pkhScript, p2wpkhScript } from "../shared/address.ts";
@@ -95,6 +96,25 @@ export class AddrIndexer {
   tip(): { height: number; hash: string; hasUndo: boolean } | null {
     const r = this.stmt.tip.get() as { height: number; hash: Buffer; has_undo: number } | undefined;
     return r ? { height: r.height, hash: r.hash.toString("hex"), hasUndo: r.has_undo === 1 } : null;
+  }
+
+  /** Size of the WAL file in MB (it grows while readers keep the checkpoint from resetting it). */
+  private walMb(): number | null {
+    try {
+      return Math.round(statSync(`${this.db.name}-wal`).size / 1048576);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Fold the WAL back into the database once caught up (best effort; readers may block it). */
+  private checkpoint(): void {
+    try {
+      const r = this.db.pragma("wal_checkpoint(TRUNCATE)") as { busy: number }[];
+      this.log.info({ busy: r[0]?.busy ?? null, walMb: this.walMb() }, "wal checkpoint");
+    } catch (e) {
+      this.log.warn({ err: (e as Error).message }, "wal checkpoint failed");
+    }
   }
 
   /** Check that Monacoin Core runs on the configured network. */
@@ -277,6 +297,7 @@ export class AddrIndexer {
     delay = 1000;
     let lastLog = Date.now();
     let since = 0;
+    let wasSyncing = false;
     while (!signal.aborted) {
       try {
         const n = await this.step();
@@ -294,6 +315,8 @@ export class AddrIndexer {
             {
               height,
               chainHeight: this.chainHeight,
+              walMb: this.walMb(),
+              rssMb: Math.round(process.memoryUsage.rss() / 1048576),
               blocksPerSec: Math.round(rate),
               // minutes to the chain tip at the current rate (later blocks hold more transactions)
               etaMin: left !== null && rate > 0 ? Math.round(left / rate / 60) : null,
@@ -303,6 +326,8 @@ export class AddrIndexer {
           lastLog = now;
           since = 0;
         }
+        if (n === 0 && wasSyncing) this.checkpoint();
+        wasSyncing = n > 0;
         if (n === 0) await sleep(this.cfg.pollIntervalMs, undefined, { signal }).catch(() => {});
       } catch (e) {
         if (e instanceof AddrIndexError) throw e;

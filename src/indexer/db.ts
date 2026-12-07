@@ -13,6 +13,8 @@ export const ROLLBACK_TABLES = [
   "asset_history",
   "balance_changes",
   "tx_stats",
+  "trades",
+  "mona_order_matches",
 ] as const;
 
 export interface Migration {
@@ -129,6 +131,9 @@ export function rollbackTo(db: Db, height: number): number {
     for (const table of ROLLBACK_TABLES) {
       deleted += db.prepare(`DELETE FROM ${table} WHERE block_index > ?`).run(height).changes;
     }
+    // blocks above `height` are indexed again with their trades
+    const from = getMeta(db, "trades_from");
+    if (from !== null && Number(from) > height + 1) setMeta(db, "trades_from", String(height + 1));
   })();
   return deleted;
 }

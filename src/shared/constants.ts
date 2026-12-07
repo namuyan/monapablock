@@ -7,6 +7,9 @@ export const XBTC = "XMONA";
 export const BTC_NAME = "Monacoin";
 export const XCP_NAME = "Monaparty";
 
+/** counterblock ORDER_BTC_DUST_LIMIT_CUTOFF (= MULTISIG_DUST_SIZE, 5430 * 2). */
+export const ORDER_BTC_DUST_LIMIT_CUTOFF = 10_860n;
+
 /** Satoshis per unit of a divisible asset. */
 export const UNIT = 100_000_000n;
 

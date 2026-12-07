@@ -59,6 +59,13 @@ export class Indexer {
     }
     this.coreHeight = info.counterparty_height;
     await this.verifyTipEvents();
+    const tradesFrom = Number(getMeta(this.db, "trades_from") ?? 0);
+    if (tradesFrom > this.cfg.startBlock) {
+      this.log.warn(
+        { tradesFrom },
+        `DEX trades are indexed only from block ${tradesFrom} (added by a schema upgrade); run \`reindex\` and \`index\` to rebuild them`,
+      );
+    }
   }
 
   /**

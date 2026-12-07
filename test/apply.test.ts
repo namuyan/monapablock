@@ -125,3 +125,83 @@ test("rollback deletes rows above the height and keeps the seeded assets", () =>
   assert.equal(db.prepare("SELECT 1 FROM assets WHERE asset = 'BAR'").get(), undefined);
   assert.notEqual(db.prepare("SELECT 1 FROM assets WHERE asset = 'XMP'").get(), undefined);
 });
+
+function match(over: Record<string, unknown>) {
+  return {
+    tx0_index: 1,
+    tx0_hash: "a".repeat(64),
+    tx0_address: "MA",
+    tx1_index: 2,
+    tx1_hash: "b".repeat(64),
+    tx1_address: "MB",
+    forward_asset: "XMP",
+    forward_quantity: 14394799999,
+    backward_asset: "FOO",
+    backward_quantity: 3,
+    status: "completed",
+    ...over,
+  } as CoreEvent["params"];
+}
+
+test("trade book: completed matches without MONA, MONA matches on completion", () => {
+  const db = fresh();
+  apply(db, 10, [
+    ev("ASSET_ISSUANCE", { asset: "FOO", divisible: false, status: "valid" }),
+    ev("ORDER_MATCH", match({})),
+  ]);
+  const t = db.prepare("SELECT * FROM trades").all() as Record<string, unknown>[];
+  assert.equal(t.length, 1);
+  assert.equal(t[0]?.base_asset, "FOO");
+  assert.equal(t[0]?.quote_asset, "XMP");
+  assert.equal(t[0]?.base_quantity_normalized, 3);
+  assert.equal(t[0]?.quote_quantity_normalized, 143.948);
+  assert.equal(t[0]?.unit_price, 47.982667);
+  assert.equal(t[0]?.order_match_id, `${"a".repeat(64)}_${"b".repeat(64)}`);
+
+  // a MONA match is booked when its ORDER_MATCH_UPDATE says completed (after MONAPAY)
+  const mona = match({
+    tx0_hash: "c".repeat(64),
+    tx1_hash: "d".repeat(64),
+    forward_asset: "MONA",
+    forward_quantity: 143948000,
+    backward_asset: "XMP",
+    backward_quantity: 14394799999,
+    status: "pending",
+  });
+  apply(db, 11, [ev("ORDER_MATCH", mona)]);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM trades").get() as { n: number }).n, 1);
+  const id = `${"c".repeat(64)}_${"d".repeat(64)}`;
+  const s = apply(db, 12, [
+    ev("ORDER_MATCH_UPDATE", { id, order_match_id: id, status: "completed" }),
+  ]);
+  assert.equal(s.trades, 1);
+  const last = db
+    .prepare("SELECT * FROM trades ORDER BY message_index DESC LIMIT 1")
+    .get() as Record<string, unknown>;
+  assert.deepEqual(
+    [last.block_index, last.base_asset, last.quote_asset, last.unit_price],
+    [12, "XMP", "MONA", 0.01],
+  );
+
+  // dust MONA matches are not trades
+  const dust = match({
+    tx0_hash: "e".repeat(64),
+    forward_asset: "MONA",
+    forward_quantity: 10860,
+    backward_asset: "XMP",
+    status: "pending",
+  });
+  const dustId = `${"e".repeat(64)}_${"b".repeat(64)}`;
+  apply(db, 13, [ev("ORDER_MATCH", dust)]);
+  apply(db, 14, [
+    ev("ORDER_MATCH_UPDATE", { id: dustId, order_match_id: dustId, status: "completed" }),
+  ]);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM trades").get() as { n: number }).n, 2);
+
+  rollbackTo(db, 11);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM trades").get() as { n: number }).n, 1);
+  assert.equal(
+    (db.prepare("SELECT COUNT(*) AS n FROM mona_order_matches").get() as { n: number }).n,
+    1,
+  );
+});

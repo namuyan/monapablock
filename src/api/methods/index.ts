@@ -3,6 +3,7 @@ import type { ApiContext } from "../context.ts";
 import { type MethodDef, RpcError } from "../jsonrpc.ts";
 import { UpstreamError } from "../upstreams.ts";
 import { chainMethods } from "./chain.ts";
+import { dexMethods } from "./dex.ts";
 import { ledgerMethods } from "./ledger.ts";
 
 /** counterblock methods that monapablock drops (see docs/MIGRATION.md). */
@@ -31,15 +32,8 @@ export const PENDING_METHODS: Record<string, string> = {
   get_market_info_leaderboard: "M3",
   get_market_details: "M3",
   get_market_price_summary: "M3",
-  get_market_price_history: "M3",
   get_market_cap_history: "M3",
   get_asset_pair_market_info: "M3",
-  get_base_quote_asset: "M3",
-  get_trade_history: "M3",
-  get_market_trades: "M3",
-  get_market_orders: "M3",
-  get_order_book_simple: "M3",
-  get_order_book_buysell: "M3",
   get_balance_history: "M4",
   get_transaction_stats: "M4",
   get_assets_info: "M4",
@@ -123,7 +117,7 @@ export function buildMethods(): Map<string, MethodDef> {
   for (const [name, milestone] of Object.entries(PENDING_METHODS))
     m.set(name, pending(name, milestone));
   for (const name of DEPRECATED_METHODS) m.set(name, deprecated(name));
-  for (const group of [baseMethods, chainMethods, ledgerMethods]) {
+  for (const group of [baseMethods, chainMethods, ledgerMethods, dexMethods]) {
     for (const [name, def] of Object.entries(group)) m.set(name, def);
   }
   return m;
