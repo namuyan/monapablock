@@ -173,9 +173,10 @@ function info7d(ctx: ApiContext, asset: string, now: number) {
 
 /**
  * Assets that have an asset_market_info document: those traded as base, or as quote against
- * XMP or MONA (compile_asset_market_info). counterblock compiled their price summary when it
- * caught up and again after each of their trades, against the wall clock; monapablock
- * computes it as of the tip (a node that synced long ago keeps older, staler values).
+ * XMP or MONA (compile_asset_market_info), with the block time of that last trade.
+ * counterblock recompiles an asset's price summary after its trades (and once when it first
+ * catches up, against the wall clock); monapablock uses the time of the last trade, so prices
+ * do not vanish when an asset has not traded for 10 days. 24h/7d use the tip's time.
  */
 function marketAssets(ctx: ApiContext): { asset: string; last: number; first: number }[] {
   return db(ctx)
@@ -190,10 +191,12 @@ function marketAssets(ctx: ApiContext): { asset: string; last: number; first: nu
 }
 
 /** One asset_market_info document (compile_summary_market_info + 24h + 7d). */
-function assetMarketInfo(ctx: ApiContext, m: MarketCalc, asset: string, now: number) {
-  const prim = m.primitives(now);
-  const info: PriceInfo = m.priceInfo(asset, prim, 30, now);
-  const supply = m.supplyNormalized(asset, null);
+function assetMarketInfo(ctx: ApiContext, m: MarketCalc, asset: string, last: number, now: number) {
+  // the price summary as of the asset's last trade (counterblock recompiles it only then)
+  const prim = m.primitives(last);
+  const info: PriceInfo = m.priceInfo(asset, prim, 30, last);
+  // supply then (counterblock: the current supply at compile time), else now
+  const supply = m.supplyNormalized(asset, last) ?? m.supplyNormalized(asset, null);
   const cap =
     supply === null
       ? { xcp: null, btc: null }
@@ -219,7 +222,7 @@ function assetMarketInfo(ctx: ApiContext, m: MarketCalc, asset: string, now: num
 async function allAssetMarketInfo(ctx: ApiContext) {
   return ctx.cache.get("asset-market-info", async () => {
     const { m, t } = await calc(ctx);
-    return marketAssets(ctx).map((a) => assetMarketInfo(ctx, m, a.asset, t.block_time));
+    return marketAssets(ctx).map((a) => assetMarketInfo(ctx, m, a.asset, a.last, t.block_time));
   });
 }
 

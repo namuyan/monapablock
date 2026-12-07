@@ -147,9 +147,7 @@ async function getBurns(ctx: ApiContext, p: Record<string, Json>) {
   rows.sort(
     (a, b) =>
       // v9: ORDER BY block_index DESC, equal blocks in insertion order
-      Number(b.block_index) - Number(a.block_index) ||
-      Number(a.tx_index) - Number(b.tx_index) ||
-      Number(a.dispense_index ?? 0) - Number(b.dispense_index ?? 0),
+      Number(b.block_index) - Number(a.block_index) || Number(a.tx_index) - Number(b.tx_index),
   );
   const data = rows.slice(offset, offset + limit).map(burnRow);
   return { data, total: data.length };
@@ -210,7 +208,10 @@ async function getDispenses(ctx: ApiContext, p: Record<string, Json>) {
   const rows = await all(ctx, path, { verbose: true });
   rows.sort(
     (a, b) =>
-      Number(b.block_index) - Number(a.block_index) || Number(b.tx_index) - Number(a.tx_index),
+      // v9: ORDER BY block_index DESC, equal blocks in insertion order
+      Number(b.block_index) - Number(a.block_index) ||
+      Number(a.tx_index) - Number(b.tx_index) ||
+      Number(a.dispense_index ?? 0) - Number(b.dispense_index ?? 0),
   );
   const data = rows.slice(offset, offset + limit).map(dispenseRow);
   return { data, total: data.length };

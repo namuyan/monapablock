@@ -165,6 +165,18 @@ describe("market summaries", () => {
   });
 });
 
+describe("asset market info", () => {
+  it("keeps the price of an asset that last traded more than 10 days ago", async () => {
+    const { api, db } = setup();
+    trade(db, 10, T0 - 40 * 86400, "FOO", "XMP", 10, 30);
+    const r = await rpc(api, "get_market_info", { assets: ["FOO"] });
+    const info = (r.body.result as Record<string, unknown>[])[0] as Record<string, unknown>;
+    assert.equal(info.price_in_xmp, 3);
+    assert.equal(info.market_cap_in_xmp, 333.33333); // 8 significant digits
+    assert.deepEqual(info["24h_summary"], { vol: 0, count: 0 });
+  });
+});
+
 describe("XMP supply", () => {
   it("ignores /v2/assets/XMP when core answers with another asset (longname Xmp)", async () => {
     const api = testApi([
