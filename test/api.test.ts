@@ -59,7 +59,7 @@ describe("JSON-RPC framework (counterblock compatible)", () => {
     const err = removed.body.error as Record<string, Record<string, unknown>>;
     assert.equal(err.code, -32000);
     assert.match(String(err.data?.message), /removed/);
-    const pending = await rpc(api, "get_balance_history", {});
+    const pending = await rpc(api, "get_raw_transactions", {});
     assert.match(
       String((pending.body.error as Record<string, Record<string, unknown>>).data?.message),
       /M4/,

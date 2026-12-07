@@ -90,7 +90,7 @@ function nowTs(): number {
 }
 
 /** start_ts/end_ts handling shared by the history methods (Python truthiness). */
-function timeRange(p: Record<string, Json>, defaultDays: number) {
+export function timeRange(p: Record<string, Json>, defaultDays: number) {
   const now = nowTs();
   const endArg = p.end_ts === undefined || p.end_ts === null ? 0 : num(p.end_ts);
   const end = endArg ? endArg : now;

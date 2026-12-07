@@ -16,6 +16,7 @@ export const ROLLBACK_TABLES = [
   "trades",
   "mona_order_matches",
   "marketcap_history",
+  "asset_owners",
 ] as const;
 
 export interface Migration {

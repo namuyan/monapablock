@@ -2,6 +2,7 @@ import type { Json } from "../../shared/json.ts";
 import type { ApiContext } from "../context.ts";
 import { type MethodDef, RpcError } from "../jsonrpc.ts";
 import { UpstreamError } from "../upstreams.ts";
+import { assetMethods } from "./assets.ts";
 import { chainMethods } from "./chain.ts";
 import { dexMethods } from "./dex.ts";
 import { ledgerMethods } from "./ledger.ts";
@@ -28,12 +29,6 @@ export const DEPRECATED_METHODS = [
 
 /** counterblock methods that are planned but not implemented yet (milestone in brackets). */
 export const PENDING_METHODS: Record<string, string> = {
-  get_balance_history: "M4",
-  get_transaction_stats: "M4",
-  get_assets_info: "M4",
-  get_assets_names_and_longnames: "M4",
-  get_asset_history: "M4",
-  get_owned_assets: "M4",
   get_raw_transactions: "M4",
   get_last_n_messages: "M4",
   get_messagefeed_messages_by_index: "M4",
@@ -111,7 +106,14 @@ export function buildMethods(): Map<string, MethodDef> {
   for (const [name, milestone] of Object.entries(PENDING_METHODS))
     m.set(name, pending(name, milestone));
   for (const name of DEPRECATED_METHODS) m.set(name, deprecated(name));
-  for (const group of [baseMethods, chainMethods, ledgerMethods, dexMethods, marketMethods]) {
+  for (const group of [
+    baseMethods,
+    chainMethods,
+    ledgerMethods,
+    assetMethods,
+    dexMethods,
+    marketMethods,
+  ]) {
     for (const [name, def] of Object.entries(group)) m.set(name, def);
   }
   return m;

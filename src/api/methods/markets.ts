@@ -57,7 +57,7 @@ function tip(ctx: ApiContext): Tip {
  * get_supply(XMP), once per block: API v2 (fetchXcpSupply), else API v1's get_supply when
  * MB_CORE_RPC_URL is set, else null (unknown).
  */
-async function xcpSupply(ctx: ApiContext): Promise<bigint | null> {
+export async function xcpSupply(ctx: ApiContext): Promise<bigint | null> {
   return ctx.cache.get("xcp-supply", async () => {
     const v2 = await fetchXcpSupply(ctx.core);
     if (v2 !== null || !ctx.coreRpc) return v2;

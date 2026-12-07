@@ -9,6 +9,7 @@
  *   --addr ADDRESS   address for the address methods    [ADDR]     (cases skipped without it)
  *   --pairs A/B,...  pairs for the DEX methods          [PAIRS]    (XMP/MONA)
  *   --assets A,...   assets for get_market_info         [ASSETS]   (XMP,MONA)
+ *   --tracked A,...  assets for get_asset_history etc.  [TRACKED]  (REALCOIN)
  *   --only m1,m2     run only these methods (or case names)
  *   --cases FILE     JSON array of cases instead of the built-in ones (same shape as CASES)
  *   --out DIR        where answers and diffs are written (compare-out)
@@ -53,6 +54,7 @@ const { values: opt } = parseArgs({
     addr: { type: "string", default: process.env.ADDR ?? "" },
     pairs: { type: "string", default: process.env.PAIRS ?? "XMP/MONA" },
     assets: { type: "string", default: process.env.ASSETS ?? "XMP,MONA" },
+    tracked: { type: "string", default: process.env.TRACKED ?? "REALCOIN" },
     only: { type: "string", default: "" },
     cases: { type: "string", default: "" },
     out: { type: "string", default: "compare-out" },
@@ -89,6 +91,12 @@ function builtinCases(): Case[] {
     .split(",")
     .map((a) => a.trim())
     .filter(Boolean);
+  const tracked = opt.tracked
+    .split(",")
+    .map((a) => a.trim())
+    .filter(Boolean);
+  // whole UTC days, so --reuse can keep the counterblock answer
+  const today = Math.floor(Date.now() / 86_400_000) * 86_400;
   const cases: Case[] = [
     {
       method: "is_ready",
@@ -178,8 +186,32 @@ function builtinCases(): Case[] {
       },
     );
   }
+  cases.push(
+    {
+      method: "get_transaction_stats",
+      params: { start_ts: today - 60 * 86_400, end_ts: today - 1 },
+      unordered: ["@name"],
+    },
+    { method: "get_assets_info", params: { assetsList: [...tracked, "XMP", "MONA"] } },
+    {
+      method: "get_assets_names_and_longnames",
+      params: {},
+      unordered: ["@asset"],
+    },
+    ...tracked.map((a) => ({
+      name: `get_asset_history.${a}`,
+      method: "get_asset_history",
+      params: { asset: a },
+    })),
+  );
   if (addr) {
     cases.push(
+      { method: "get_owned_assets", params: { addresses: [addr] } },
+      ...["XMP", ...tracked].map((a) => ({
+        name: `get_balance_history.${a}`,
+        method: "get_balance_history",
+        params: { asset: a, addresses: [addr], start_ts: today - 365 * 86_400, end_ts: today - 1 },
+      })),
       { method: "get_normalized_balances", params: { addresses: [addr] }, unordered: ["@asset"] },
       { method: "get_escrowed_balances", params: { addresses: [addr] } },
       { method: "get_burns", params: { address: addr } },

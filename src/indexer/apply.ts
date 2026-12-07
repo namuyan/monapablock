@@ -11,6 +11,9 @@ import { type Json, parseJson, stringifyJson } from "../shared/json.ts";
 import { CB_PREC, cbNormalize, D } from "../shared/pydecimal.ts";
 import type { Db } from "./db.ts";
 
+/** v9 "issuances" messages (counterblock parse_issuance). */
+export const ISSUANCE_EVENTS = new Set(["ASSET_ISSUANCE", "ASSET_TRANSFER", "RESET_ISSUANCE"]);
+
 /** Events that go to asset_history (counterblock tracks issuances, transfers and destructions). */
 const ASSET_HISTORY_EVENTS = new Set([
   "ASSET_ISSUANCE",
@@ -74,10 +77,16 @@ function prepareStatements(db: Db) {
     ),
     lastBalance: db
       .prepare(
-        `SELECT block_index, quantity, new_balance FROM balance_changes
-         WHERE address = ? AND asset = ? ORDER BY block_index DESC LIMIT 1`,
+        `SELECT block_index, quantity, new_balance, quantity_normalized, new_balance_normalized
+         FROM balance_changes WHERE address = ? AND asset = ? ORDER BY block_index DESC LIMIT 1`,
       )
       .safeIntegers(true),
+    hasIssuance: db.prepare(
+      `SELECT 1 FROM asset_history WHERE asset = ? AND event IN ('ASSET_ISSUANCE', 'ASSET_TRANSFER', 'RESET_ISSUANCE') LIMIT 1`,
+    ),
+    insertOwner: db.prepare(
+      "INSERT INTO asset_owners (event_index, asset, owner, block_index) VALUES (?, ?, ?, ?)",
+    ),
     getAsset: db.prepare("SELECT divisible FROM assets WHERE asset = ?"),
     insertMonaMatch: db.prepare(
       "INSERT OR REPLACE INTO mona_order_matches (id, block_index, params) VALUES (?, ?, ?)",
@@ -91,11 +100,13 @@ function prepareStatements(db: Db) {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ),
     insertBalance: db.prepare(
-      `INSERT INTO balance_changes (address, asset, block_index, block_time, quantity, new_balance)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO balance_changes (address, asset, block_index, block_time, quantity, new_balance,
+         quantity_normalized, new_balance_normalized)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ),
     updateBalance: db.prepare(
-      `UPDATE balance_changes SET quantity = ?, new_balance = ?
+      `UPDATE balance_changes SET quantity = ?, new_balance = ?, quantity_normalized = ?,
+         new_balance_normalized = ?
        WHERE address = ? AND asset = ? AND block_index = ?`,
     ),
     upsertTxStats: db.prepare(
@@ -160,6 +171,7 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
     ) {
       const asset = str(p.asset);
       if (asset !== null) {
+        if (ISSUANCE_EVENTS.has(e.event)) bookOwner(s, e, asset, height);
         s.insertHistory.run(
           e.event_index,
           height,
@@ -186,6 +198,32 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
   return stats;
 }
 
+/**
+ * counterblock parse_issuance: the owner is set by the creating issuance and by a transfer
+ * (unless the same issuance locks a fungible asset, which takes the "locked" branch).
+ */
+function bookOwner(s: Statements, e: CoreEvent, asset: string, height: number): void {
+  const p = e.params;
+  const issuer = str(p.issuer);
+  if (issuer === null) return;
+  const created = s.hasIssuance.get(asset) === undefined;
+  const transferred = truthy(p.transfer) && !(truthy(p.locked) && truthy(p.fungible));
+  if (created || transferred) s.insertOwner.run(e.event_index, asset, issuer, height);
+}
+
+interface LastBalance {
+  block_index: bigint;
+  quantity: bigint;
+  new_balance: bigint;
+  quantity_normalized: number | null;
+  new_balance_normalized: number | null;
+}
+
+/**
+ * counterblock parse_balance_change: one row per (address, asset, block). For divisible
+ * assets the normalized columns are floats summed message by message, each message
+ * normalized with 8 significant digits (so they drift from new_balance like v9's do).
+ */
 function applyBalanceChange(
   s: Statements,
   address: string,
@@ -194,14 +232,35 @@ function applyBalanceChange(
   time: number,
   delta: bigint,
 ): void {
-  const last = s.lastBalance.get(address, asset) as
-    | { block_index: bigint; quantity: bigint; new_balance: bigint }
-    | undefined;
+  const last = s.lastBalance.get(address, asset) as LastBalance | undefined;
+  const div = divisible(s, asset);
+  const qn = div === true ? Number(cbNormalize(delta, true)) : null;
+  const lastNorm = (l: LastBalance): number =>
+    l.new_balance_normalized ?? Number(cbNormalize(l.new_balance, true));
   if (last !== undefined && Number(last.block_index) === height) {
-    s.updateBalance.run(last.quantity + delta, last.new_balance + delta, address, asset, height);
+    s.updateBalance.run(
+      last.quantity + delta,
+      last.new_balance + delta,
+      qn === null
+        ? null
+        : (last.quantity_normalized ?? Number(cbNormalize(last.quantity, true))) + qn,
+      qn === null ? null : lastNorm(last) + qn,
+      address,
+      asset,
+      height,
+    );
   } else {
     const prev = last?.new_balance ?? 0n;
-    s.insertBalance.run(address, asset, height, time, delta, prev + delta);
+    s.insertBalance.run(
+      address,
+      asset,
+      height,
+      time,
+      delta,
+      prev + delta,
+      qn,
+      qn === null ? null : (last === undefined ? 0 : lastNorm(last)) + qn,
+    );
   }
 }
 
