@@ -21,6 +21,7 @@ import {
   getMarketOrders,
   getMarketTrades,
   intOut,
+  matchBlock,
   num,
 } from "./dex.ts";
 import { asInt, asString } from "./params.ts";
@@ -75,7 +76,8 @@ function fail(e: unknown): never {
 // ---------------------------------------------------------------- asset market info
 
 const OHLC_SQL = `SELECT unit_price, base_quantity_normalized FROM trades
-  WHERE base_asset = ? AND quote_asset = ? AND block_time >= ? ORDER BY message_index`;
+  WHERE base_asset = ? AND quote_asset = ? AND block_time >= ?
+  ORDER BY block_time DESC, message_index ASC`; // counterblock's (base, quote, block_time DESC) index
 
 function ohlc(ctx: ApiContext, base: string, quote: string, start: number) {
   const rows = db(ctx).prepare(OHLC_SQL).all(base, quote, start) as {
@@ -131,7 +133,7 @@ function hourly(ctx: ApiContext, base: string, quote: string, start: number) {
   const rows = db(ctx)
     .prepare(
       `SELECT block_time, unit_price FROM trades WHERE base_asset = ? AND quote_asset = ? AND block_time >= ?
-       ORDER BY block_time, message_index`,
+       ORDER BY block_time DESC, message_index ASC`,
     )
     .all(base, quote, start) as { block_time: number; unit_price: number }[];
   const hours = new Map<number, { sum: number; count: number }>();
@@ -165,8 +167,9 @@ function info7d(ctx: ApiContext, asset: string, now: number) {
 
 /**
  * Assets that have an asset_market_info document: those traded as base, or as quote against
- * XMP or MONA (compile_asset_market_info), with the block time of that last trade, which is
- * when counterblock last recompiled their price summary.
+ * XMP or MONA (compile_asset_market_info). counterblock compiled their price summary when it
+ * caught up and again after each of their trades, against the wall clock; monapablock
+ * computes it as of the tip (a node that synced long ago keeps older, staler values).
  */
 function marketAssets(ctx: ApiContext): { asset: string; last: number; first: number }[] {
   return db(ctx)
@@ -181,10 +184,10 @@ function marketAssets(ctx: ApiContext): { asset: string; last: number; first: nu
 }
 
 /** One asset_market_info document (compile_summary_market_info + 24h + 7d). */
-function assetMarketInfo(ctx: ApiContext, m: MarketCalc, asset: string, last: number, now: number) {
-  const prim = m.primitives(last);
-  const info: PriceInfo = m.priceInfo(asset, prim, 30, last);
-  const supply = m.supplyNormalized(asset, last) ?? 0;
+function assetMarketInfo(ctx: ApiContext, m: MarketCalc, asset: string, now: number) {
+  const prim = m.primitives(now);
+  const info: PriceInfo = m.priceInfo(asset, prim, 30, now);
+  const supply = m.supplyNormalized(asset, null) ?? 0;
   const cap = m.marketCap(supply, info.priceInXcp, info.priceInBtc);
   return {
     asset,
@@ -207,7 +210,7 @@ function assetMarketInfo(ctx: ApiContext, m: MarketCalc, asset: string, last: nu
 async function allAssetMarketInfo(ctx: ApiContext) {
   return ctx.cache.get("asset-market-info", async () => {
     const { m, t } = await calc(ctx);
-    return marketAssets(ctx).map((a) => assetMarketInfo(ctx, m, a.asset, a.last, t.block_time));
+    return marketAssets(ctx).map((a) => assetMarketInfo(ctx, m, a.asset, t.block_time));
   });
 }
 
@@ -416,13 +419,13 @@ async function pairMarketInfo(ctx: ApiContext) {
         WHERE base_asset = ? AND quote_asset = ?`;
       const prev = db(ctx)
         .prepare(
-          `${tradeSql} AND block_time < ? ORDER BY block_time DESC, message_index DESC LIMIT 1`,
+          `${tradeSql} AND block_time < ? ORDER BY block_time DESC, message_index ASC LIMIT 1`,
         )
         .get(base, quote, start) as { b: number; q: number } | undefined;
       if (!prev) e["24h_pct_change"] = null;
       else {
         const latest = db(ctx)
-          .prepare(`${tradeSql} ORDER BY block_time DESC, message_index DESC LIMIT 1`)
+          .prepare(`${tradeSql} ORDER BY block_time DESC, message_index ASC LIMIT 1`)
           .get(base, quote) as { b: number; q: number };
         const p0 = priceOf(prev.b, prev.q);
         const p1 = priceOf(latest.b, latest.q);
@@ -472,7 +475,7 @@ async function allMatches(ctx: ApiContext): Promise<Match[]> {
       (await ctx.core.getAll<Row>("/v2/order_matches", { status: "all" }, 10_000_000)) ?? [];
     const times = blockTimes(
       ctx,
-      rows.map((r) => num(r.block_index)),
+      rows.map((r) => matchBlock(r)),
     );
     return rows.map((r) => ({
       forward_asset: String(r.forward_asset),
@@ -480,8 +483,8 @@ async function allMatches(ctx: ApiContext): Promise<Match[]> {
       forward_quantity: big(r.forward_quantity),
       backward_quantity: big(r.backward_quantity),
       tx_index: Math.max(num(r.tx0_index), num(r.tx1_index)),
-      block_index: num(r.block_index),
-      block_time: times.get(num(r.block_index)) ?? null,
+      block_index: matchBlock(r),
+      block_time: times.get(matchBlock(r)) ?? null,
       status: String(r.status),
     }));
   });
@@ -666,6 +669,7 @@ function priceMovement(
 }
 
 function longname(ctx: ApiContext, asset: string): string | null {
+  if (asset === XCP || asset === BTC) return asset; // not in tracked_assets: longnames.get(a, a)
   const r = db(ctx).prepare("SELECT asset_longname FROM assets WHERE asset = ?").get(asset) as
     | { asset_longname: string | null }
     | undefined;

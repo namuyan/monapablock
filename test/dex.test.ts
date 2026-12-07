@@ -105,7 +105,8 @@ describe("DEX methods", () => {
       end_ts: 8000,
     });
     assert.deepEqual(r.body.result, [
-      [3600000, 0.01, 0.03, 0.01, 0.03, 3, 2, 0.02],
+      // counterblock reads the hour newest first: open is the newest trade, close the oldest
+      [3600000, 0.03, 0.03, 0.01, 0.01, 3, 2, 0.02],
       [7200000, 0.02, 0.02, 0.02, 0.02, 4, 1, 0.02],
     ]);
   });

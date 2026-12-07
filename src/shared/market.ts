@@ -128,7 +128,7 @@ export class MarketCalc {
       .prepare(
         `SELECT block_index, block_time, unit_price, base_quantity_normalized, quote_quantity_normalized
          FROM trades WHERE base_asset = ? AND quote_asset = ? AND block_time >= ? AND block_time <= ?
-         ORDER BY block_time DESC, message_index DESC LIMIT ?`,
+         ORDER BY block_time DESC, message_index ASC LIMIT ?`,
       )
       .safeIntegers(false)
       .all(

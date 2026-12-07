@@ -29,6 +29,14 @@ export function big(v: Json | undefined): bigint {
   return BigInt(String(v ?? 0));
 }
 
+/**
+ * The block of an order match as counterparty v9 stored it (the block of tx1). v11 keeps a
+ * row per status change, so its block_index is the block of the latest change.
+ */
+export function matchBlock(m: Row): number {
+  return num(m.tx1_block_index ?? m.block_index);
+}
+
 export function intOut(v: bigint): number | bigint {
   return v <= BigInt(Number.MAX_SAFE_INTEGER) && v >= BigInt(Number.MIN_SAFE_INTEGER)
     ? Number(v)
@@ -140,7 +148,7 @@ function getTradeHistory(ctx: ApiContext, p: Record<string, Json>) {
   const rows = db(ctx)
     .prepare(
       `SELECT ${TRADE_COLUMNS} FROM trades WHERE ${where.join(" AND ")}
-       ORDER BY block_time DESC, message_index DESC LIMIT ?`,
+       ORDER BY block_time DESC, message_index ASC LIMIT ?`,
     )
     .safeIntegers(true)
     .all(...args, Math.max(0, limit)) as Record<string, number | bigint | string>[];
@@ -159,7 +167,7 @@ function getMarketPriceHistory(ctx: ApiContext, p: Record<string, Json>) {
     .prepare(
       `SELECT block_time, unit_price, base_quantity_normalized FROM trades
        WHERE base_asset = ? AND quote_asset = ? AND block_time >= ?${end !== null ? " AND block_time <= ?" : ""}
-       ORDER BY message_index`,
+       ORDER BY block_time DESC, message_index ASC`,
     )
     .all(base, quote, start, ...(end !== null ? [end] : [])) as {
     block_time: number;
@@ -268,16 +276,17 @@ export async function getMarketTrades(ctx: ApiContext, p: Record<string, Json>) 
       (m) => wanted.has(String(m.tx0_address)) || wanted.has(String(m.tx1_address)),
     );
   }
+  // v9: ORDER BY block_index DESC (the match block); equal blocks in insertion order
   matches.sort(
     (a, b) =>
-      num(b.block_index) - num(a.block_index) ||
-      num(a.tx0_index) - num(b.tx0_index) ||
-      num(a.tx1_index) - num(b.tx1_index),
+      matchBlock(b) - matchBlock(a) ||
+      num(a.tx1_index) - num(b.tx1_index) ||
+      num(a.tx0_index) - num(b.tx0_index),
   );
   matches = matches.slice(0, Math.max(0, limit));
   const times = blockTimes(
     ctx,
-    matches.map((m) => num(m.block_index)),
+    matches.map((m) => matchBlock(m)),
   );
   const out: Record<string, unknown>[] = [];
   for (const m of matches) {
@@ -290,8 +299,8 @@ export async function getMarketTrades(ctx: ApiContext, p: Record<string, Json>) 
       match_id: id,
       source,
       countersource,
-      block_index: m.block_index,
-      block_time: times.get(num(m.block_index)) ?? null,
+      block_index: matchBlock(m),
+      block_time: times.get(matchBlock(m)) ?? null,
       status: m.status,
     });
     if (wanted.has(String(m.tx0_address))) {

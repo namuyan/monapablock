@@ -14,6 +14,7 @@
  *   --out DIR        where answers and diffs are written (compare-out)
  *   --interval MS    pause between requests to the external API (3100: 20 per minute)
  *   --reuse          use saved external answers in --out instead of asking again
+ *   --offline        compare the answers saved in --out only (no requests)
  *   --tol X          relative tolerance for numbers (0 = exact)
  *   --strict         also compare the fields listed as known differences
  *   --max-diffs N    differences printed per case (20)
@@ -36,7 +37,10 @@ interface Case {
   params: Record<string, Json>;
   /** paths not compared unless --strict ("*" matches one key or index, "**" any depth) */
   ignore?: string[];
-  /** arrays whose order counterblock does not define: compared after sorting */
+  /**
+   * arrays whose order counterblock does not define: compared after sorting. "path" sorts by
+   * the whole element, "path@k1,k2" by those fields of the elements (path "" is the result)
+   */
   unordered?: string[];
   /** why the ignored fields differ (printed with the result) */
   note?: string;
@@ -54,6 +58,7 @@ const { values: opt } = parseArgs({
     out: { type: "string", default: "compare-out" },
     interval: { type: "string", default: "3100" },
     reuse: { type: "boolean", default: false },
+    offline: { type: "boolean", default: false },
     tol: { type: "string", default: "0" },
     strict: { type: "boolean", default: false },
     "max-diffs": { type: "string", default: "20" },
@@ -98,8 +103,9 @@ function builtinCases(): Case[] {
     {
       method: "get_markets_list",
       params: {},
-      ignore: ["*.with_image"],
-      note: "with_image: extended info is M5",
+      ignore: ["*.with_image", "*.pos"],
+      unordered: ["@base_asset,quote_asset"],
+      note: "with_image: extended info is M5; pairs with equal volume have no defined order",
     },
     {
       method: "get_market_info_leaderboard",
@@ -110,21 +116,21 @@ function builtinCases(): Case[] {
     {
       name: "get_asset_pair_market_info",
       method: "get_asset_pair_market_info",
-      params: { limit: 20 },
+      params: { limit: 100000 },
       ignore: ["*.last_updated", "*.24h_*"],
-      unordered: [""],
-      note: "recompiled every 10 min by counterblock; ties in completed_trades_count unordered",
+      unordered: ["@base_asset,quote_asset"],
+      note: "recompiled every 10 min by counterblock; all pairs, compared by pair",
     },
     {
       method: "get_market_info",
       params: { assets },
       ignore: [...EXTENDED, ...WINDOWED],
-      unordered: [""],
+      unordered: ["@asset"],
     },
     {
       method: "get_market_cap_history",
       params: { start_ts: now - 30 * DAY, end_ts: now - 3600 },
-      unordered: ["XMP", "MONA"],
+      unordered: ["XMP@name", "MONA@name"],
       note: "end is an hour ago so the newest hour does not move",
     },
   ];
@@ -137,6 +143,8 @@ function builtinCases(): Case[] {
         name: `get_trade_history.${tag}`,
         method: "get_trade_history",
         params: { ...pair, start_ts: 1, end_ts: now - 3600, limit: 50 },
+        ignore: ["*.message_index"],
+        note: "message_index is v11's event_index",
       },
       {
         name: `get_market_price_history.${tag}`,
@@ -171,7 +179,7 @@ function builtinCases(): Case[] {
   }
   if (addr) {
     cases.push(
-      { method: "get_normalized_balances", params: { addresses: [addr] }, unordered: [""] },
+      { method: "get_normalized_balances", params: { addresses: [addr] }, unordered: ["@asset"] },
       { method: "get_escrowed_balances", params: { addresses: [addr] } },
       { method: "get_burns", params: { address: addr } },
       {
@@ -274,12 +282,23 @@ function sortKeys(v: unknown): unknown {
   return v;
 }
 
+interface Unordered {
+  path: RegExp;
+  keys: string[];
+}
+
+function sortKey(v: unknown, keys: string[]): string {
+  if (keys.length === 0 || v === null || typeof v !== "object") return canonical(v);
+  const o = v as Record<string, unknown>;
+  return keys.map((k) => canonical(o[k])).join("\u0000");
+}
+
 function compare(
   ext: unknown,
   local: unknown,
   path: string,
   ignore: RegExp[],
-  unordered: RegExp[],
+  unordered: Unordered[],
   out: Diff[],
 ): void {
   if (path !== "" && matches(path, ignore)) return;
@@ -291,9 +310,15 @@ function compare(
   if (Array.isArray(ext) && Array.isArray(local)) {
     let a = ext;
     let b = local;
-    if (matches(path, unordered)) {
-      a = [...ext].sort((x, y) => canonical(x).localeCompare(canonical(y)));
-      b = [...local].sort((x, y) => canonical(x).localeCompare(canonical(y)));
+    const u = unordered.find((x) => x.path.test(path));
+    if (u) {
+      const by = (x: unknown, y: unknown) => {
+        const p = sortKey(x, u.keys);
+        const q = sortKey(y, u.keys);
+        return p < q ? -1 : p > q ? 1 : 0;
+      };
+      a = [...ext].sort(by);
+      b = [...local].sort(by);
     }
     if (a.length !== b.length) out.push({ path: `${path}.length`, ext: a.length, local: b.length });
     for (let i = 0; i < Math.min(a.length, b.length); i++)
@@ -364,7 +389,13 @@ async function call(
 }
 
 function short(v: unknown): string {
-  const s = typeof v === "string" ? JSON.stringify(v) : stringifyJson(v);
+  if (v === undefined) return "(undefined)";
+  let s: string;
+  try {
+    s = typeof v === "string" ? JSON.stringify(v) : stringifyJson(v);
+  } catch {
+    s = String(v);
+  }
   return s.length > 120 ? `${s.slice(0, 117)}...` : s;
 }
 
@@ -393,9 +424,11 @@ async function main(): Promise<number> {
   mkdirSync(opt.out, { recursive: true });
   const maxDiffs = Number(opt["max-diffs"]);
   if (!opt.addr) console.error("ADDR is not set: address cases are skipped");
-  const external = cases.filter(
-    (c) => !(opt.reuse && existsSync(join(opt.out, `${fileName(c)}.ext.json`))),
-  );
+  if (opt.offline)
+    cases = cases.filter((c) => existsSync(join(opt.out, `${fileName(c)}.local.json`)));
+  const external = opt.offline
+    ? []
+    : cases.filter((c) => !(opt.reuse && existsSync(join(opt.out, `${fileName(c)}.ext.json`))));
   console.error(
     `${cases.length} cases; ${external.length} external requests (about ${Math.ceil((external.length * interval) / 60000)} min)`,
   );
@@ -410,14 +443,19 @@ async function main(): Promise<number> {
     let ext: { status: number; body: Json; ms: number };
     let local: { status: number; body: Json; ms: number };
     try {
-      if (opt.reuse && existsSync(extFile)) {
+      if ((opt.reuse || opt.offline) && existsSync(extFile)) {
         ext = { status: 0, body: parseJson(readFileSync(extFile, "utf8")), ms: 0 };
       } else {
         ext = await call(opt.ext, c, true);
         writeFileSync(extFile, `${stringifyJson(ext.body)}\n`);
       }
-      local = await call(opt.local, c, false);
-      writeFileSync(join(opt.out, `${name}.local.json`), `${stringifyJson(local.body)}\n`);
+      const localFile = join(opt.out, `${name}.local.json`);
+      if (opt.offline) {
+        local = { status: 0, body: parseJson(readFileSync(localFile, "utf8")), ms: 0 };
+      } else {
+        local = await call(opt.local, c, false);
+        writeFileSync(localFile, `${stringifyJson(local.body)}\n`);
+      }
     } catch (e) {
       bad++;
       summary.push([name, "ERROR", (e as Error).message]);
@@ -426,10 +464,29 @@ async function main(): Promise<number> {
     }
     const e = ext.body as Record<string, Json>;
     const l = local.body as Record<string, Json>;
-    const timing = `${ext.ms ? `${ext.ms} ms` : "saved"} / ${local.ms} ms`;
+    const broken = (r: { status: number; body: Json }) =>
+      (r.status !== 0 && r.status !== 200) ||
+      r.body === null ||
+      typeof r.body !== "object" ||
+      "(not json)" in (r.body as object);
+    if (broken(ext) || broken(local)) {
+      const which = broken(ext)
+        ? `EXT ${ext.status || "saved"}`
+        : `LOCAL ${local.status || "saved"}`;
+      bad++;
+      summary.push([name, "HTTP ERROR", which]);
+      console.error(`http error (${which})`);
+      report.push(`## ${name}  HTTP ERROR (${which})`);
+      report.push(`  ${short(broken(ext) ? ext.body : local.body)}`, "");
+      continue;
+    }
+    const timing = `${ext.ms ? `${ext.ms} ms` : "saved"} / ${local.ms ? `${local.ms} ms` : "saved"}`;
     const diffs: Diff[] = [];
     const ignore = opt.strict ? [] : (c.ignore ?? []).map(globToRegExp);
-    const unordered = (c.unordered ?? []).map((u) => (u === "" ? /^$/ : globToRegExp(u)));
+    const unordered: Unordered[] = (c.unordered ?? []).map((u) => {
+      const [p = "", k = ""] = u.split("@");
+      return { path: p === "" ? /^$/ : globToRegExp(p), keys: k ? k.split(",") : [] };
+    });
     if ("error" in e || "error" in l) {
       // both errors: compare the error type and message only
       compare(errorOf(e), errorOf(l), "error", [], [], diffs);
