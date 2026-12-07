@@ -15,6 +15,7 @@ export const ROLLBACK_TABLES = [
   "tx_stats",
   "trades",
   "mona_order_matches",
+  "marketcap_history",
 ] as const;
 
 export interface Migration {
@@ -134,6 +135,9 @@ export function rollbackTo(db: Db, height: number): number {
     // blocks above `height` are indexed again with their trades
     const from = getMeta(db, "trades_from");
     if (from !== null && Number(from) > height + 1) setMeta(db, "trades_from", String(height + 1));
+    const compiled = getMeta(db, "marketcap_last_block");
+    if (compiled !== null && Number(compiled) > height)
+      setMeta(db, "marketcap_last_block", String(height));
   })();
   return deleted;
 }

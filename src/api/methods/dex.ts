@@ -14,22 +14,22 @@ import { asInt, asOptString, asString, pathSafe, truthy } from "./params.ts";
 
 type Row = Record<string, Json>;
 
-function db(ctx: ApiContext) {
+export function db(ctx: ApiContext) {
   if (!ctx.db) throw new RpcError("monapablock database is not ready (run `index` first)");
   return ctx.db;
 }
 
-function num(v: Json | undefined): number {
+export function num(v: Json | undefined): number {
   return typeof v === "bigint" ? Number(v) : Number(v ?? 0);
 }
 
-function big(v: Json | undefined): bigint {
+export function big(v: Json | undefined): bigint {
   if (typeof v === "bigint") return v;
   if (typeof v === "number") return BigInt(v);
   return BigInt(String(v ?? 0));
 }
 
-function intOut(v: bigint): number | bigint {
+export function intOut(v: bigint): number | bigint {
   return v <= BigInt(Number.MAX_SAFE_INTEGER) && v >= BigInt(Number.MIN_SAFE_INTEGER)
     ? Number(v)
     : v;
@@ -40,14 +40,14 @@ function assertion(ok: boolean): asserts ok {
 }
 
 /** Divisibility from the local assets table (counterblock tracked_assets); null if unknown. */
-function divisibility(ctx: ApiContext, asset: string): boolean | null {
+export function divisibility(ctx: ApiContext, asset: string): boolean | null {
   const row = db(ctx).prepare("SELECT divisible FROM assets WHERE asset = ?").get(asset) as
     | { divisible: number }
     | undefined;
   return row === undefined ? null : row.divisible === 1;
 }
 
-function blockTimes(ctx: ApiContext, heights: Iterable<number>): Map<number, number> {
+export function blockTimes(ctx: ApiContext, heights: Iterable<number>): Map<number, number> {
   const stmt = db(ctx).prepare("SELECT block_time FROM blocks WHERE block_index = ?");
   const out = new Map<number, number>();
   for (const h of heights) {
@@ -250,7 +250,7 @@ async function pairMatches(ctx: ApiContext, a1: string, a2: string, status: stri
   return (await ctx.core.getAll<Row>(path, { status })) ?? [];
 }
 
-async function getMarketTrades(ctx: ApiContext, p: Record<string, Json>) {
+export async function getMarketTrades(ctx: ApiContext, p: Record<string, Json>) {
   const asset1 = asString(p.asset1, "asset1");
   const asset2 = asString(p.asset2, "asset2");
   const addresses = addressList(p);
@@ -360,7 +360,7 @@ function cmpPrice(a: string, b: string): number {
 }
 
 /** counterblock dex.get_market_orders. */
-async function getMarketOrders(ctx: ApiContext, p: Record<string, Json>) {
+export async function getMarketOrders(ctx: ApiContext, p: Record<string, Json>) {
   const asset1 = asString(p.asset1, "asset1");
   const asset2 = asString(p.asset2, "asset2");
   const addresses = addressList(p);

@@ -1,14 +1,18 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { type CoreBlock, type CoreClient, CoreError } from "../core-client/client.ts";
 import type { Config } from "../shared/config.ts";
+import { DEFAULT_QUOTE_ASSETS, XCP } from "../shared/constants.ts";
+import type { Json } from "../shared/json.ts";
 import type { Logger } from "../shared/log.ts";
 import { applyBlock, seedNativeAssets } from "./apply.ts";
 import { type Db, getMeta, getStoredBlock, lastBlock, rollbackTo, setMeta } from "./db.ts";
+import { compileMarketCaps } from "./marketcap.ts";
 
 export type IndexerConfig = Pick<
   Config,
   "network" | "pollIntervalMs" | "startBlock" | "maxReorgDepth"
->;
+> &
+  Partial<Pick<Config, "quoteAssets">>;
 
 export class IndexerError extends Error {
   constructor(message: string) {
@@ -179,6 +183,22 @@ export class Indexer {
   }
 
   /** Run until the signal aborts. Transient core errors are retried with backoff. */
+  /** Market cap history for the trades indexed since the last run (only when caught up). */
+  private async compileMarketCaps(): Promise<void> {
+    const last = Number(getMeta(this.db, "marketcap_last_block") ?? 0);
+    const tip = lastBlock(this.db)?.block_index ?? 0;
+    if (tip <= last) return;
+    const xmp = await this.core.get<Record<string, Json>>(`/v2/assets/${XCP}`);
+    const supply = xmp ? BigInt(String(xmp.supply ?? 0)) : 0n;
+    const started = Date.now();
+    const written = compileMarketCaps(
+      this.db,
+      this.cfg.quoteAssets ?? DEFAULT_QUOTE_ASSETS,
+      supply,
+    );
+    this.log.info({ from: last + 1, to: tip, written, ms: Date.now() - started }, "market caps");
+  }
+
   async run(signal: AbortSignal): Promise<void> {
     let backoff = 1000;
     // core may still be starting: retry transient errors here too
@@ -220,6 +240,7 @@ export class Indexer {
             since = Date.now();
           }
         } else if (r === "caught_up") {
+          await this.compileMarketCaps();
           await sleep(this.cfg.pollIntervalMs, undefined, { signal }).catch(() => {});
         }
       } catch (e) {

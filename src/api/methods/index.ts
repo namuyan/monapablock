@@ -5,6 +5,7 @@ import { UpstreamError } from "../upstreams.ts";
 import { chainMethods } from "./chain.ts";
 import { dexMethods } from "./dex.ts";
 import { ledgerMethods } from "./ledger.ts";
+import { marketMethods } from "./markets.ts";
 
 /** counterblock methods that monapablock drops (see docs/MIGRATION.md). */
 export const DEPRECATED_METHODS = [
@@ -27,13 +28,6 @@ export const DEPRECATED_METHODS = [
 
 /** counterblock methods that are planned but not implemented yet (milestone in brackets). */
 export const PENDING_METHODS: Record<string, string> = {
-  get_markets_list: "M3",
-  get_market_info: "M3",
-  get_market_info_leaderboard: "M3",
-  get_market_details: "M3",
-  get_market_price_summary: "M3",
-  get_market_cap_history: "M3",
-  get_asset_pair_market_info: "M3",
   get_balance_history: "M4",
   get_transaction_stats: "M4",
   get_assets_info: "M4",
@@ -117,7 +111,7 @@ export function buildMethods(): Map<string, MethodDef> {
   for (const [name, milestone] of Object.entries(PENDING_METHODS))
     m.set(name, pending(name, milestone));
   for (const name of DEPRECATED_METHODS) m.set(name, deprecated(name));
-  for (const group of [baseMethods, chainMethods, ledgerMethods, dexMethods]) {
+  for (const group of [baseMethods, chainMethods, ledgerMethods, dexMethods, marketMethods]) {
     for (const [name, def] of Object.entries(group)) m.set(name, def);
   }
   return m;
