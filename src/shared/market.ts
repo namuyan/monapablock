@@ -4,6 +4,7 @@
  * (computed per block, with the tip's block time as "now") and the indexer (market cap
  * history). Decimal steps use counterblock's 8-digit context (pydecimal.ts).
  */
+import type { CoreClient } from "../core-client/client.ts";
 import type { Db } from "../indexer/db.ts";
 import { assetsToAssetPair } from "./assets.ts";
 import { BTC, XCP } from "./constants.ts";
@@ -39,6 +40,17 @@ export interface PriceInfo {
   priceInBtc: number | null;
   aggInXcp: number | null;
   aggInBtc: number | null;
+}
+
+/**
+ * get_supply(XMP) from API v2. `/v2/assets/<name>` also matches asset_longname without case,
+ * and Monaparty allows longnames without a dot, so it can return another asset (e.g. one whose
+ * longname is "Xmp"): only an answer for XMP itself counts. null if core has no such answer.
+ */
+export async function fetchXcpSupply(core: CoreClient): Promise<bigint | null> {
+  const a = await core.get<Record<string, Json>>(`/v2/assets/${XCP}`);
+  if (!a || a.asset !== XCP || a.supply === undefined || a.supply === null) return null;
+  return BigInt(String(a.supply));
 }
 
 export function n(v: number | bigint | null | undefined): number {
@@ -89,11 +101,11 @@ export class MarketCalc {
   private readonly db: Db;
   private readonly quoteAssets: readonly string[];
   /** get_supply(XMP), raw. counterblock always uses the current value (even for history). */
-  private readonly xcpSupply: bigint;
+  private readonly xcpSupply: bigint | null;
   private readonly tipBlock: number;
   private readonly summaries = new Map<string, PriceSummary | null>();
 
-  constructor(db: Db, quoteAssets: readonly string[], xcpSupply: bigint, tipBlock: number) {
+  constructor(db: Db, quoteAssets: readonly string[], xcpSupply: bigint | null, tipBlock: number) {
     this.db = db;
     this.quoteAssets = quoteAssets;
     this.xcpSupply = xcpSupply;
@@ -249,7 +261,7 @@ export class MarketCalc {
 
   /** get_asset_info(asset, at_dt)['total_issued_normalized']; null if unknown at that time. */
   supplyNormalized(asset: string, at: number | null): number | bigint | null {
-    if (asset === XCP) return cbNormalize(this.xcpSupply, true);
+    if (asset === XCP) return this.xcpSupply === null ? null : cbNormalize(this.xcpSupply, true);
     if (asset === BTC) {
       return cbNormalize(btcSupply(at === null ? this.tipBlock : this.blockAt(at)), true);
     }

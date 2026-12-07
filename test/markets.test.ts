@@ -164,3 +164,21 @@ describe("market summaries", () => {
     assert.equal(m.progression, "0.00");
   });
 });
+
+describe("XMP supply", () => {
+  it("ignores /v2/assets/XMP when core answers with another asset (longname Xmp)", async () => {
+    const api = testApi([
+      coreRoot(),
+      on("core", "/v2/assets/XMP", {
+        result: { asset: "A10198475370513864456", asset_longname: "Xmp", supply: 1 },
+      }),
+    ]);
+    const db = api.ctx.db as Db;
+    seedNativeAssets(db);
+    trade(db, 10, T0, "XMP", "MONA", 100, 1);
+    const r = await rpc(api, "get_market_info", { assets: ["XMP"] });
+    const info = (r.body.result as Record<string, unknown>[])[0] as Record<string, unknown>;
+    assert.equal(info.total_supply, null);
+    assert.equal(info.market_cap_in_xmp, null);
+  });
+});

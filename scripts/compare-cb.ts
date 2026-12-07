@@ -66,7 +66,8 @@ const { values: opt } = parseArgs({
 });
 
 const DAY = 86400;
-const now = Math.floor(Date.now() / 1000);
+// on the hour, so params (and --reuse) stay the same within an hour
+const now = Math.floor(Date.now() / 3_600_000) * 3600;
 
 // Fields that differ by design (MB_TMP / MIGRATION.md); compared only with --strict.
 const EXTENDED = [
@@ -443,11 +444,16 @@ async function main(): Promise<number> {
     let ext: { status: number; body: Json; ms: number };
     let local: { status: number; body: Json; ms: number };
     try {
-      if ((opt.reuse || opt.offline) && existsSync(extFile)) {
+      const paramsFile = join(opt.out, `${name}.ext.params.json`);
+      const params = stringifyJson(c.params);
+      // reuse only answers to the same params (files from older runs have no params file)
+      const sameParams = !existsSync(paramsFile) || readFileSync(paramsFile, "utf8") === params;
+      if ((opt.offline || (opt.reuse && sameParams)) && existsSync(extFile)) {
         ext = { status: 0, body: parseJson(readFileSync(extFile, "utf8")), ms: 0 };
       } else {
         ext = await call(opt.ext, c, true);
         writeFileSync(extFile, `${stringifyJson(ext.body)}\n`);
+        writeFileSync(paramsFile, params);
       }
       const localFile = join(opt.out, `${name}.local.json`);
       if (opt.offline) {

@@ -3,6 +3,7 @@ import { type Json, parseJson } from "../../shared/json.ts";
 import {
   btc,
   DAY,
+  fetchXcpSupply,
   inverse,
   MarketCalc,
   n,
@@ -52,11 +53,16 @@ function tip(ctx: ApiContext): Tip {
   return r;
 }
 
-/** get_supply(XMP) from API v2, once per block. */
-async function xcpSupply(ctx: ApiContext): Promise<bigint> {
+/**
+ * get_supply(XMP), once per block: API v2 (fetchXcpSupply), else API v1's get_supply when
+ * MB_CORE_RPC_URL is set, else null (unknown).
+ */
+async function xcpSupply(ctx: ApiContext): Promise<bigint | null> {
   return ctx.cache.get("xcp-supply", async () => {
-    const a = await ctx.core.get<Row>(`/v2/assets/${XCP}`);
-    return a ? big(a.supply) : 0n;
+    const v2 = await fetchXcpSupply(ctx.core);
+    if (v2 !== null || !ctx.coreRpc) return v2;
+    const r = await ctx.coreRpc.request("get_supply", { asset: XCP });
+    return r.result === undefined || r.result === null ? null : big(r.result);
   });
 }
 
@@ -187,8 +193,11 @@ function marketAssets(ctx: ApiContext): { asset: string; last: number; first: nu
 function assetMarketInfo(ctx: ApiContext, m: MarketCalc, asset: string, now: number) {
   const prim = m.primitives(now);
   const info: PriceInfo = m.priceInfo(asset, prim, 30, now);
-  const supply = m.supplyNormalized(asset, null) ?? 0;
-  const cap = m.marketCap(supply, info.priceInXcp, info.priceInBtc);
+  const supply = m.supplyNormalized(asset, null);
+  const cap =
+    supply === null
+      ? { xcp: null, btc: null }
+      : m.marketCap(supply, info.priceInXcp, info.priceInBtc);
   return {
     asset,
     [`price_in_${xcp}`]: info.priceInXcp,
@@ -501,7 +510,8 @@ async function supplies(ctx: ApiContext, assets: Iterable<string>): Promise<Supp
   );
   for (const a of assets) {
     if (out.has(a)) continue;
-    if (a === XCP) out.set(a, [await xcpSupply(ctx), true]);
+    if (a === XCP)
+      out.set(a, [(await xcpSupply(ctx)) ?? 0n, true]); // 0 when unknown
     else if (a === BTC) out.set(a, [0n, true]);
     else {
       const rows = stmt.all(a) as { params: string }[];

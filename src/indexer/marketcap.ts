@@ -14,12 +14,13 @@ interface TradeRef {
  * counterblock compile_asset_market_info (second half): for every block with new trades,
  * once per asset (the block's later trades first), compute the market cap in XMP and in MONA
  * at that block's time and record it when it differs from the previous point.
- * `xcpSupply` is get_supply(XMP) now, as counterblock used. Returns the points written.
+ * `xcpSupply` is get_supply(XMP) now, as counterblock used (null: XMP's points are skipped).
+ * Returns the points written.
  */
 export function compileMarketCaps(
   db: Db,
   quoteAssets: readonly string[],
-  xcpSupply: bigint,
+  xcpSupply: bigint | null,
 ): number {
   const last = Number(getMeta(db, "marketcap_last_block") ?? 0);
   const tip = (db.prepare("SELECT MAX(block_index) AS h FROM blocks").get() as { h: number | null })

@@ -2,8 +2,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type CoreBlock, type CoreClient, CoreError } from "../core-client/client.ts";
 import type { Config } from "../shared/config.ts";
 import { DEFAULT_QUOTE_ASSETS, XCP } from "../shared/constants.ts";
-import type { Json } from "../shared/json.ts";
 import type { Logger } from "../shared/log.ts";
+import { fetchXcpSupply } from "../shared/market.ts";
 import { applyBlock, seedNativeAssets } from "./apply.ts";
 import { type Db, getMeta, getStoredBlock, lastBlock, rollbackTo, setMeta } from "./db.ts";
 import { compileMarketCaps } from "./marketcap.ts";
@@ -188,8 +188,10 @@ export class Indexer {
     const last = Number(getMeta(this.db, "marketcap_last_block") ?? 0);
     const tip = lastBlock(this.db)?.block_index ?? 0;
     if (tip <= last) return;
-    const xmp = await this.core.get<Record<string, Json>>(`/v2/assets/${XCP}`);
-    const supply = xmp ? BigInt(String(xmp.supply ?? 0)) : 0n;
+    const supply = await fetchXcpSupply(this.core);
+    if (supply === null) {
+      this.log.warn(`core's /v2/assets/${XCP} is not ${XCP}: its market caps are skipped`);
+    }
     const started = Date.now();
     const written = compileMarketCaps(
       this.db,
