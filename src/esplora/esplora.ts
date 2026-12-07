@@ -1,7 +1,7 @@
 import type { ApiContext } from "../api/context.ts";
 import type { Json } from "../shared/json.ts";
 import {
-  addressTxs,
+  addressHistory,
   addressUtxos,
   blockRef,
   getTransaction,
@@ -11,13 +11,14 @@ import {
 import { esploraScriptType, scriptToAsm } from "./script.ts";
 
 /**
- * Esplora-compatible address endpoints backed by indexd + Monacoin Core, for
- * counterparty-core's --electrs-url (lib/backend/electrs.py) and API clients.
- * Only what core and common wallets use is provided.
+ * Esplora-compatible address endpoints backed by the address index (`addrindex`) and
+ * Monacoin Core, for counterparty-core's --electrs-url (lib/backend/electrs.py) and
+ * API clients. Only what core and common wallets use is provided. Unconfirmed
+ * transactions are not indexed, and only the newest MB_ADDR_HISTORY transactions
+ * of an address are listed.
  */
 
 export const TXS_PAGE = 25;
-export const MEMPOOL_TXS_MAX = 50;
 
 export interface EsploraStatus {
   confirmed: boolean;
@@ -42,16 +43,14 @@ function statusOf(
 }
 
 export async function esploraUtxos(ctx: ApiContext, address: string) {
-  const utxos = await addressUtxos(ctx, address);
   const out = [];
-  for (const u of utxos) {
-    const confirmed = u.confirmations > 0 && u.height !== null && u.height !== undefined;
-    const ref = confirmed ? await blockRef(ctx, Number(u.height)) : null;
+  for (const u of addressUtxos(ctx, address)) {
+    const ref = await blockRef(ctx, u.height);
     out.push({
-      txid: u.txId,
+      txid: u.txid,
       vout: u.vout,
-      status: statusOf(confirmed, u.height, ref?.block_hash, ref?.block_time),
-      value: Number(u.value),
+      status: statusOf(true, u.height, ref.block_hash, ref.block_time),
+      value: u.value,
     });
   }
   return out;
@@ -70,8 +69,11 @@ function scriptPubKeyFields(spk: Record<string, Json> | undefined) {
   return fields;
 }
 
-/** Convert a decoded transaction to Esplora's shape, fetching each input's prevout. */
-export async function toEsploraTx(ctx: ApiContext, tx: RawTx) {
+/**
+ * Convert a decoded transaction to Esplora's shape, fetching each input's prevout.
+ * `height` comes from the address index (getrawtransaction has no height).
+ */
+export async function toEsploraTx(ctx: ApiContext, tx: RawTx, height: number | null = null) {
   const vin = [];
   let inSum = 0;
   let coinbase = false;
@@ -118,10 +120,6 @@ export async function toEsploraTx(ctx: ApiContext, tx: RawTx) {
   });
   const confirmations = Number(tx.confirmations ?? 0);
   const confirmed = confirmations > 0;
-  let height: number | null = null;
-  if (confirmed) {
-    height = tx.height !== undefined ? Number(tx.height) + 1 : null; // indexd's height is tip - confirmations
-  }
   return {
     txid: String(tx.txid),
     version: tx.version,
@@ -141,8 +139,9 @@ export async function toEsploraTx(ctx: ApiContext, tx: RawTx) {
 }
 
 /**
- * GET /address/:a/txs (lastSeen undefined): up to 50 unconfirmed plus the newest 25 confirmed.
- * GET /address/:a/txs/chain[/:last_seen_txid]: the next 25 confirmed after `lastSeen`.
+ * GET /address/:a/txs: the newest 25 confirmed transactions (nothing unconfirmed is indexed).
+ * GET /address/:a/txs/chain[/:last_seen_txid]: the next 25 after `lastSeen`, within the
+ * MB_ADDR_HISTORY newest kept by the index.
  */
 export async function esploraTxs(
   ctx: ApiContext,
@@ -150,18 +149,16 @@ export async function esploraTxs(
   mode: "all" | "chain",
   lastSeen?: string,
 ) {
-  const txs = [...(await addressTxs(ctx, address))].reverse(); // newest first
-  const mempool = txs.filter((t) => Number(t.confirmations ?? 0) === 0);
-  const chain = txs.filter((t) => Number(t.confirmations ?? 0) > 0);
-  let page: RawTx[];
+  const chain = addressHistory(ctx, address);
+  let page = chain.slice(0, TXS_PAGE);
   if (mode === "chain" && lastSeen) {
     const i = chain.findIndex((t) => t.txid === lastSeen);
     page = i < 0 ? [] : chain.slice(i + 1, i + 1 + TXS_PAGE);
-  } else {
-    page = chain.slice(0, TXS_PAGE);
   }
-  const list = mode === "all" ? [...mempool.slice(0, MEMPOOL_TXS_MAX), ...page] : page;
   const out = [];
-  for (const t of list) out.push(await toEsploraTx(ctx, t));
+  for (const t of page) {
+    const tx = await getTransaction(ctx, t.txid);
+    if (tx) out.push(await toEsploraTx(ctx, tx, t.height));
+  }
   return out;
 }

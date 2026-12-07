@@ -2,7 +2,7 @@ import { describeFetchError } from "../core-client/client.ts";
 import { type Json, parseJson, stringifyJson } from "../shared/json.ts";
 import type { Semaphore } from "../shared/lru.ts";
 
-/** An upstream (indexd, Monacoin Core, core v1) failed or answered with an error. */
+/** An upstream (Monacoin Core, core v1) failed or answered with an error. */
 export class UpstreamError extends Error {
   readonly status: number | null;
   constructor(message: string, status: number | null = null) {
@@ -91,6 +91,51 @@ export class JsonRpcClient {
     return body;
   }
 
+  /** JSON-RPC batch: results in the order of `calls`; any error becomes UpstreamError. */
+  async batch<T = Json>(calls: [string, Json][]): Promise<T[]> {
+    if (calls.length === 0) return [];
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (this.authorization) headers.authorization = this.authorization;
+    const first = this.id + 1;
+    const body = calls.map(([method, params]) => ({
+      jsonrpc: "2.0",
+      id: ++this.id,
+      method,
+      params,
+    }));
+    const { status, text } = await getText(
+      this.url,
+      { method: "POST", headers, body: stringifyJson(body) },
+      this.timeoutMs,
+      this.fetchImpl,
+    );
+    if (status === 401 || status === 403)
+      throw new UpstreamError(`HTTP ${status} (check credentials)`, status);
+    let parsed: Json;
+    try {
+      parsed = parseJson(text);
+    } catch {
+      throw new UpstreamError(`HTTP ${status}: ${text.slice(0, 200)}`, status);
+    }
+    if (!Array.isArray(parsed)) {
+      throw new UpstreamError(`unexpected JSON-RPC batch response (HTTP ${status})`, status);
+    }
+    const out = new Array<T>(calls.length);
+    for (const item of parsed as Record<string, Json>[]) {
+      const i = Number(item?.id) - first;
+      if (!(i >= 0 && i < calls.length)) continue;
+      if (item.error !== null && item.error !== undefined) {
+        const e = item.error as Record<string, Json>;
+        throw new UpstreamError(String(e?.message ?? stringifyJson(item.error)));
+      }
+      out[i] = item.result as T;
+    }
+    for (let i = 0; i < calls.length; i++) {
+      if (out[i] === undefined) throw new UpstreamError("JSON-RPC batch response is incomplete");
+    }
+    return out;
+  }
+
   /** Call and return `result`; an `error` member becomes UpstreamError. */
   async call<T = Json>(method: string, params: Json): Promise<T> {
     const body = await this.request(method, params);
@@ -99,61 +144,5 @@ export class JsonRpcClient {
       throw new UpstreamError(String(e?.message ?? stringifyJson(body.error)));
     }
     return body.result as T;
-  }
-}
-
-export interface IndexdUtxo {
-  txId: string;
-  vout: number;
-  height: number | null;
-  value: number;
-  coinbase?: number;
-  confirmations: number;
-}
-
-/** indexd-server REST (monaparty/indexd-server lib/express.js). */
-export class IndexdClient {
-  private readonly url: string;
-  private readonly authorization: string | null;
-  private readonly timeoutMs: number;
-  private readonly fetchImpl: typeof fetch;
-
-  constructor(rawUrl: string, timeoutMs: number, fetchImpl: typeof fetch = fetch) {
-    const { url, authorization } = splitCredentials(rawUrl);
-    this.url = url;
-    this.authorization = authorization;
-    this.timeoutMs = timeoutMs;
-    this.fetchImpl = fetchImpl;
-  }
-
-  private async get<T>(path: string): Promise<T> {
-    const headers: Record<string, string> = { accept: "application/json" };
-    if (this.authorization) headers.authorization = this.authorization;
-    const { status, text } = await getText(
-      this.url + path,
-      { headers },
-      this.timeoutMs,
-      this.fetchImpl,
-    );
-    if (status !== 200)
-      throw new UpstreamError(`indexd HTTP ${status}: ${text.slice(0, 200)}`, status);
-    try {
-      return parseJson(text) as T;
-    } catch {
-      throw new UpstreamError(`indexd returned invalid JSON: ${text.slice(0, 200)}`, status);
-    }
-  }
-
-  status(): Promise<Record<string, Json>> {
-    return this.get("/status");
-  }
-
-  utxos(address: string): Promise<IndexdUtxo[]> {
-    return this.get(`/a/${encodeURIComponent(address)}/utxos`);
-  }
-
-  /** Every transaction of the address, decoded, oldest first (indexd's order). */
-  txsVerbose(address: string): Promise<Record<string, Json>[]> {
-    return this.get(`/a/${encodeURIComponent(address)}/txs?verbose=1`);
   }
 }

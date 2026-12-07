@@ -1,5 +1,5 @@
-import { addressTxs, addressUtxos, getTransaction } from "../../esplora/data.ts";
-import { multisigMembers, pubkeyToAddress } from "../../shared/address.ts";
+import { addressHistory, addressPubkey, addressUtxos, getTransaction } from "../../esplora/data.ts";
+import { multisigMembers } from "../../shared/address.ts";
 import type { Json } from "../../shared/json.ts";
 import { pyFloatStr } from "../../shared/pyfmt.ts";
 import type { ApiContext } from "../context.ts";
@@ -46,7 +46,7 @@ async function chainAddressInfo(
   withUtxos: boolean,
   withTxns: boolean,
 ) {
-  const utxos = await addressUtxos(ctx, address);
+  const utxos = addressUtxos(ctx, address);
   const all = new PySum();
   const confirmed = new PySum();
   for (const u of utxos) {
@@ -69,7 +69,7 @@ async function chainAddressInfo(
   if (withUtxos) {
     result.uxtos = utxos.map((u) => ({
       address,
-      txid: u.txId,
+      txid: u.txid,
       vout: u.vout,
       ts: 0,
       amount: pyFloatStr(Number(u.value) / 1e8),
@@ -78,25 +78,9 @@ async function chainAddressInfo(
     }));
   }
   if (withTxns) {
-    const txs = await addressTxs(ctx, address);
-    result.last_txns = [...txs]
-      .reverse()
-      .filter((t) => Number(t.confirmations ?? 0) > 0)
-      .map((t) => t.txid);
+    result.last_txns = addressHistory(ctx, address).map((t) => t.txid);
   }
   return result;
-}
-
-async function pubkeyForAddress(ctx: ApiContext, address: string): Promise<string | null> {
-  const txs = await addressTxs(ctx, address);
-  for (const tx of txs) {
-    for (const vin of (tx.vin ?? []) as Record<string, Json>[]) {
-      const asm = String((vin.scriptSig as Record<string, Json> | undefined)?.asm ?? "").split(" ");
-      const pubkey = asm[1];
-      if (pubkey && pubkeyToAddress(pubkey, ctx.config.network) === address) return pubkey;
-    }
-  }
-  return null;
 }
 
 async function feePerKb(ctx: ApiContext, confTarget: number): Promise<Json> {
@@ -175,7 +159,7 @@ export const chainMethods: Record<string, MethodDef> = {
       const members = multisigMembers(address) ?? [address];
       const pubkeys = [];
       for (const a of members) {
-        const k = await pubkeyForAddress(ctx, a);
+        const k = addressPubkey(ctx, a);
         if (k) pubkeys.push(k);
       }
       return pubkeys.length > 0 ? pubkeys : false;

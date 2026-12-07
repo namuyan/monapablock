@@ -1,28 +1,54 @@
+import type { AddrHistoryEntry, AddrReader, AddrUtxo } from "../addrindex/db.ts";
 import type { ApiContext } from "../api/context.ts";
 import { RpcError } from "../api/jsonrpc.ts";
-import type { IndexdUtxo } from "../api/upstreams.ts";
 import { getStoredBlock } from "../indexer/db.ts";
+import { addressToScript } from "../shared/address.ts";
 import type { Json } from "../shared/json.ts";
 
-/** Address data from indexd and decoded transactions from Monacoin Core (directly or via core). */
+/** Address data from the address index and decoded transactions from Monacoin Core (or core). */
 
 export type RawTx = Record<string, Json>;
 
-function requireIndexd(ctx: ApiContext) {
-  if (!ctx.indexd) throw new RpcError("UTXO lookups are disabled (MB_INDEXD_URL is not set)");
-  return ctx.indexd;
+export class InvalidAddressError extends RpcError {
+  constructor(address: string) {
+    super(`Invalid address: ${address}`);
+  }
 }
 
-/** indexd /a/<a>/utxos, cached until the next block. */
-export function addressUtxos(ctx: ApiContext, address: string): Promise<IndexdUtxo[]> {
-  const indexd = requireIndexd(ctx);
-  return ctx.cache.get(`indexd:utxos:${address}`, () => indexd.utxos(address));
+function requireAddr(ctx: ApiContext): AddrReader {
+  const reader = ctx.addr.get();
+  if (!reader) throw new RpcError(`address index is not available: ${ctx.addr.lastError}`);
+  return reader;
 }
 
-/** indexd /a/<a>/txs?verbose=1 (oldest first, includes unconfirmed), cached until the next block. */
-export function addressTxs(ctx: ApiContext, address: string): Promise<RawTx[]> {
-  const indexd = requireIndexd(ctx);
-  return ctx.cache.get(`indexd:txs:${address}`, () => indexd.txsVerbose(address));
+function scriptOf(ctx: ApiContext, address: string): Buffer {
+  const script = addressToScript(address, ctx.config.network);
+  if (!script) throw new InvalidAddressError(address);
+  return script;
+}
+
+export interface AddressUtxo extends AddrUtxo {
+  confirmations: number;
+}
+
+/** Confirmed UTXOs of `address`, oldest first. */
+export function addressUtxos(ctx: ApiContext, address: string): AddressUtxo[] {
+  const reader = requireAddr(ctx);
+  const script = scriptOf(ctx, address);
+  const tip = reader.tip()?.height ?? 0;
+  return reader.utxos(script).map((u) => ({ ...u, confirmations: tip - u.height + 1 }));
+}
+
+/** Newest confirmed transactions of `address` (at most MB_ADDR_HISTORY), newest first. */
+export function addressHistory(ctx: ApiContext, address: string): AddrHistoryEntry[] {
+  return requireAddr(ctx).history(scriptOf(ctx, address), ctx.config.addrHistory);
+}
+
+/** A public key seen for `address` (P2PKH or P2WPKH), or null. */
+export function addressPubkey(ctx: ApiContext, address: string): string | null {
+  const reader = requireAddr(ctx);
+  const script = addressToScript(address, ctx.config.network);
+  return script ? reader.pubkey(script) : null;
 }
 
 /** Decoded transaction (getrawtransaction verbose). Confirmed ones are kept in txCache. */
@@ -61,8 +87,10 @@ export interface BlockRef {
   block_time: number | null;
 }
 
-/** Hash and time of a block: the local index first, then Monacoin Core, else unknown. */
+/** Hash and time of a block: the address index, the local index, Monacoin Core, else unknown. */
 export async function blockRef(ctx: ApiContext, height: number): Promise<BlockRef> {
+  const fromAddr = ctx.addr.get()?.block(height);
+  if (fromAddr) return fromAddr;
   if (ctx.db) {
     const b = getStoredBlock(ctx.db, height);
     if (b) return { block_hash: b.block_hash, block_time: b.block_time };

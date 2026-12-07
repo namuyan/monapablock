@@ -1,10 +1,11 @@
+import { AddrHandle } from "../addrindex/db.ts";
 import { CoreClient, type CoreInfo } from "../core-client/client.ts";
 import { type Db, lastBlock, openDb, type StoredBlock } from "../indexer/db.ts";
 import type { Config } from "../shared/config.ts";
 import type { Logger } from "../shared/log.ts";
 import { Lru, Semaphore } from "../shared/lru.ts";
 import { RateLimiter, ResponseCache } from "./protect.ts";
-import { IndexdClient, JsonRpcClient, limitedFetch } from "./upstreams.ts";
+import { JsonRpcClient, limitedFetch } from "./upstreams.ts";
 
 export interface StateSnapshot {
   /** Last block indexed by monapablock. */
@@ -144,7 +145,8 @@ export interface ApiContext {
   coreRpc: JsonRpcClient | null;
   /** Monacoin Core RPC (only when MB_BACKEND_RPC_URL is set). */
   backend: JsonRpcClient | null;
-  indexd: IndexdClient | null;
+  /** Address index (addrindex.db, read-only), opened once `addrindex` has created it. */
+  addr: AddrHandle;
   state: StateTracker;
   cache: BlockCache;
   /** Per-IP limit for /v2/* and /esplora/* (this worker's share). */
@@ -160,6 +162,8 @@ export interface ContextOptions {
   /** Open the database read-only (default true); pass null to run without one (tests). */
   db?: Db | null;
   fetch?: typeof fetch;
+  /** Use this address index instead of opening MB_DATA_DIR/addrindex.db (tests). */
+  addr?: AddrHandle;
 }
 
 export function createContext(
@@ -189,9 +193,7 @@ export function createContext(
     backend: config.backendRpcUrl
       ? new JsonRpcClient(config.backendRpcUrl, config.upstreamTimeoutMs, base)
       : null,
-    indexd: config.indexdUrl
-      ? new IndexdClient(config.indexdUrl, config.upstreamTimeoutMs, base)
-      : null,
+    addr: options.addr ?? new AddrHandle(config.addrDbPath),
     state,
     cache: new BlockCache(config.cacheEntries, () => state.localTip()?.block_index ?? null),
     rateLimiter: new RateLimiter(

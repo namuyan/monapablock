@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { AddrHandle } from "../src/addrindex/db.ts";
 import { scriptToAsm } from "../src/esplora/script.ts";
 import { pubkeyToAddress } from "../src/shared/address.ts";
-import { ADDR, coreRoot, fixture, on, TIP, testApi } from "./helpers/api.ts";
+import { ADDR, addHistory, addUtxo, coreRoot, fixture, on, TIP, testApi } from "./helpers/api.ts";
 
 describe("script disassembly (Esplora style)", () => {
   it("formats P2PKH, OP_RETURN and pushes like rust-bitcoin", () => {
@@ -48,8 +49,13 @@ describe("Esplora adapter", () => {
   };
 
   it("serves /utxo with Esplora's status", async () => {
-    const utxos = fixture("ix_utxos") as Record<string, unknown>[];
-    const api = testApi([coreRoot(), on("indexd", `/a/${ADDR}/utxos`, utxos)], {}, 2618003);
+    const api = testApi([coreRoot()], {}, 2618003);
+    addUtxo(api.addrDb, ADDR, {
+      txid: "66f2a41ee7c14144ebdd72cc7850d364d6432d614596212565d003785cf82430",
+      vout: 1,
+      value: 5819199,
+      height: 2618003,
+    });
     const res = await api.app.inject({ method: "GET", url: `/esplora/address/${ADDR}/utxo` });
     assert.equal(res.statusCode, 200);
     const [u] = JSON.parse(res.body);
@@ -57,16 +63,16 @@ describe("Esplora adapter", () => {
     assert.equal(u.value, 5819199);
     assert.equal(u.status.confirmed, true);
     assert.equal(u.status.block_height, 2618003);
-    assert.equal(u.status.block_hash, "65d4".padEnd(64, "0")); // from the local index
+    assert.equal(u.status.block_hash, "a0".padEnd(64, "0")); // from the address index
   });
 
   it("serves /txs with prevouts and asm that core's pubkey_from_tx can read", async () => {
-    const tx = { ...btcTx, height: TIP - 100 };
     const api = testApi([
       coreRoot(),
-      on("indexd", `/a/${ADDR}/txs`, [tx]),
+      on("core", `/v2/bitcoin/transactions/${String(btcTx.txid)}`, { result: btcTx }),
       on("core", `/v2/bitcoin/transactions/${prevTxid}`, { result: prevTx }),
     ]);
+    addHistory(api.addrDb, ADDR, String(btcTx.txid), TIP - 99);
     const res = await api.app.inject({ method: "GET", url: `/esplora/address/${ADDR}/txs` });
     assert.equal(res.statusCode, 200);
     const [t] = JSON.parse(res.body);
@@ -84,12 +90,13 @@ describe("Esplora adapter", () => {
     assert.ok(t.fee > 0);
   });
 
-  it("rejects bad addresses and reports missing indexd", async () => {
-    const api = testApi([coreRoot()], { MB_INDEXD_URL: "" });
-    assert.equal(
-      (await api.app.inject({ method: "GET", url: "/esplora/address/a$b/utxo" })).statusCode,
-      400,
-    );
+  it("rejects bad addresses and reports a missing address index", async () => {
+    const api = testApi([coreRoot()]);
+    for (const bad of ["a$b", "MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGj"]) {
+      const r = await api.app.inject({ method: "GET", url: `/esplora/address/${bad}/utxo` });
+      assert.equal(r.statusCode, 400);
+    }
+    api.ctx.addr = new AddrHandle("/nonexistent/addrindex.db");
     const res = await api.app.inject({ method: "GET", url: `/esplora/address/${ADDR}/utxo` });
     assert.equal(res.statusCode, 503);
   });

@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseJson } from "../src/shared/json.ts";
-import { ADDR, coreRoot, fixture, on, rpc, TIP, testApi } from "./helpers/api.ts";
+import {
+  ADDR,
+  addHistory,
+  addPubkey,
+  addUtxo,
+  coreRoot,
+  fixture,
+  on,
+  rpc,
+  TIP,
+  testApi,
+} from "./helpers/api.ts";
 
 describe("JSON-RPC framework (counterblock compatible)", () => {
   it("answers 525 while not caught up", async () => {
@@ -205,20 +216,30 @@ describe("chain methods", () => {
     assert.equal(s?.confirmations, btcTx?.confirmations);
   });
 
-  it("get_pubkey_for_address scans scriptSigs like counterblock", async () => {
-    const api = testApi([coreRoot(), on("indexd", `/a/${ADDR}/txs`, [btcTx])]);
+  it("get_pubkey_for_address answers from the address index like counterblock", async () => {
+    const api = testApi([coreRoot()]);
+    addPubkey(
+      api.addrDb,
+      ADDR,
+      "030246ef906bbd2a74fdc496e1db2b7de290c0cb7f0ce407bb49efc976b5f2d026",
+    );
     const r = await rpc(api, "get_pubkey_for_address", { address: ADDR });
     assert.deepEqual(r.body, fixture("cb_get_pubkey_for_address"));
   });
 
   it("get_chain_address_info formats like counterblock", async () => {
-    const utxos = fixture("ix_utxos") as Record<string, unknown>[];
-    const txs = (fixture("ix_txs_page") as Record<string, unknown>).txs;
-    const api = testApi([
-      coreRoot(),
-      on("indexd", `/a/${ADDR}/utxos`, utxos),
-      on("indexd", `/a/${ADDR}/txs`, txs),
-    ]);
+    const utxos = fixture("ix_utxos") as Record<string, number | string>[];
+    const api = testApi([coreRoot()]);
+    for (const u of utxos) {
+      addUtxo(api.addrDb, ADDR, {
+        txid: String(u.txId),
+        vout: Number(u.vout),
+        value: Number(u.value),
+        height: Number(u.height),
+      });
+    }
+    addHistory(api.addrDb, ADDR, "aa".repeat(32), TIP - 5);
+    addHistory(api.addrDb, ADDR, "bb".repeat(32), TIP - 1);
     const r = await rpc(api, "get_chain_address_info", { addresses: [ADDR] });
     const [info] = r.body.result as Record<string, Record<string, unknown>>[];
     const cb = (fixture("cb_get_chain_address_info") as Record<string, Record<string, unknown>[]>)
@@ -231,6 +252,7 @@ describe("chain methods", () => {
     assert.equal(info?.info?.unconfirmedBalance, "0.0");
     assert.match(String(info?.info?.balanceSat), /^\d+\.0$/);
     assert.equal(info?.block_height, TIP);
+    assert.deepEqual(info?.last_txns, ["bb".repeat(32), "aa".repeat(32)]);
   });
 
   it("get_insight_block_info is unsupported", async () => {

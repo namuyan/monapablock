@@ -7,6 +7,7 @@ import Fastify, {
   LogController,
 } from "fastify";
 import { esploraTxs, esploraUtxos } from "../esplora/esplora.ts";
+import { addressToScript } from "../shared/address.ts";
 import { stringifyJson } from "../shared/json.ts";
 import { type ApiContext, isCaughtUp, isCoreCaughtUp } from "./context.ts";
 import { handleRpc, type MethodDef, RpcError } from "./jsonrpc.ts";
@@ -202,12 +203,20 @@ function rateLimitHook(ctx: ApiContext) {
 async function esploraHandler(
   ctx: ApiContext,
   reply: FastifyReply,
+  url: string,
   address: string,
   work: () => Promise<unknown>,
 ) {
-  if (!ADDRESS_RE.test(address)) return reply.code(400).type("text/plain").send("Invalid address");
+  if (!ADDRESS_RE.test(address) || !addressToScript(address, ctx.config.network)) {
+    return reply.code(400).type("text/plain").send("Invalid address");
+  }
   try {
-    return json(reply, 200, await work());
+    // the serialized body is cached until the next block (re-serializing dominated cache hits)
+    const addrTip = ctx.addr.get()?.tip()?.height ?? null;
+    const body = await ctx.cache.get(`esplora:${addrTip}:${url}`, async () =>
+      stringifyJson(await work()),
+    );
+    return reply.code(200).type("application/json").send(body);
   } catch (e) {
     const status = e instanceof RpcError ? 503 : e instanceof UpstreamError ? 502 : 500;
     ctx.log.warn({ err: (e as Error).message, address }, "esplora request failed");
@@ -275,17 +284,19 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
   }
 
   app.get<{ Params: { address: string } }>("/esplora/address/:address/utxo", (req, reply) =>
-    esploraHandler(ctx, reply, req.params.address, () => esploraUtxos(ctx, req.params.address)),
+    esploraHandler(ctx, reply, req.url, req.params.address, () =>
+      esploraUtxos(ctx, req.params.address),
+    ),
   );
   app.get<{ Params: { address: string } }>("/esplora/address/:address/txs", (req, reply) =>
-    esploraHandler(ctx, reply, req.params.address, () =>
+    esploraHandler(ctx, reply, req.url, req.params.address, () =>
       esploraTxs(ctx, req.params.address, "all"),
     ),
   );
   app.get<{ Params: { address: string; last?: string } }>(
     "/esplora/address/:address/txs/chain",
     (req, reply) =>
-      esploraHandler(ctx, reply, req.params.address, () =>
+      esploraHandler(ctx, reply, req.url, req.params.address, () =>
         esploraTxs(ctx, req.params.address, "chain"),
       ),
   );
@@ -295,7 +306,7 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
       if (!TXID_RE.test(req.params.last)) {
         return reply.code(400).type("text/plain").send("Invalid txid");
       }
-      return esploraHandler(ctx, reply, req.params.address, () =>
+      return esploraHandler(ctx, reply, req.url, req.params.address, () =>
         esploraTxs(ctx, req.params.address, "chain", req.params.last.toLowerCase()),
       );
     },

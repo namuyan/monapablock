@@ -1,7 +1,15 @@
 import { readFileSync } from "node:fs";
+import {
+  type AddrDb,
+  AddrHandle,
+  AddrReader,
+  openAddrDb,
+  scriptKey,
+} from "../../src/addrindex/db.ts";
 import { type ApiContext, createContext } from "../../src/api/context.ts";
 import { buildServer } from "../../src/api/server.ts";
 import { openDb } from "../../src/indexer/db.ts";
+import { addressToScript } from "../../src/shared/address.ts";
 import { loadConfig } from "../../src/shared/config.ts";
 import { type Json, parseJson, stringifyJson } from "../../src/shared/json.ts";
 import { createLogger } from "../../src/shared/log.ts";
@@ -62,13 +70,49 @@ export interface TestApi {
   ctx: ApiContext;
   app: ReturnType<typeof buildServer>;
   seen: string[];
+  /** In-memory address index (tip at `tip`); fill it with the helpers below. */
+  addrDb: AddrDb;
+}
+
+function keyOf(address: string): Buffer {
+  const script = addressToScript(address, "mainnet");
+  if (!script) throw new Error(`bad test address ${address}`);
+  return scriptKey(script);
+}
+
+export function addUtxo(
+  db: AddrDb,
+  address: string,
+  u: { txid: string; vout: number; value: number; height: number },
+): void {
+  db.prepare("INSERT INTO utxo (txid, vout, script_key, value, height) VALUES (?, ?, ?, ?, ?)").run(
+    Buffer.from(u.txid, "hex"),
+    u.vout,
+    keyOf(address),
+    u.value,
+    u.height,
+  );
+}
+
+export function addHistory(db: AddrDb, address: string, txid: string, height: number): void {
+  db.prepare("INSERT INTO history (script_key, height, txid) VALUES (?, ?, ?)").run(
+    keyOf(address),
+    height,
+    Buffer.from(txid, "hex"),
+  );
+}
+
+export function addPubkey(db: AddrDb, address: string, pubkey: string): void {
+  db.prepare("INSERT INTO pubkeys (script_key, pubkey) VALUES (?, ?)").run(
+    keyOf(address),
+    Buffer.from(pubkey, "hex"),
+  );
 }
 
 export function testApi(routes: Route[], env: Record<string, string> = {}, tip = TIP): TestApi {
   const config = loadConfig({
     MB_NETWORK: "mainnet",
     MB_CORE_URL: "http://core",
-    MB_INDEXD_URL: "http://indexd",
     MB_DATA_DIR: "/nonexistent",
     ...env,
   });
@@ -76,12 +120,17 @@ export function testApi(routes: Route[], env: Record<string, string> = {}, tip =
   db.prepare(
     "INSERT INTO blocks (block_index, block_hash, previous_block_hash, block_time, event_count, first_event_index, last_event_index) VALUES (?, ?, ?, ?, ?, ?, ?)",
   ).run(tip, "65d4".padEnd(64, "0"), null, 1796566303, 1, 12553947, 12553947);
+  const addrDb = openAddrDb(":memory:");
+  addrDb
+    .prepare("INSERT INTO blocks (height, hash, time, has_undo) VALUES (?, ?, ?, 1)")
+    .run(tip, Buffer.from("a0".padEnd(64, "0"), "hex"), 1796566300);
   const seen: string[] = [];
   const ctx = createContext(config, createLogger("silent", "test"), "0.0.0-test", {
     db,
     fetch: stubFetch(routes, seen),
+    addr: new AddrHandle(":memory:", 10_000, new AddrReader(addrDb)),
   });
-  return { ctx, app: buildServer(ctx), seen };
+  return { ctx, app: buildServer(ctx), seen, addrDb };
 }
 
 export async function rpc(api: TestApi, method: string, params?: unknown, path = "/api/") {

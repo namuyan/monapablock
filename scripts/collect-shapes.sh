@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# monapablock M2: collect response shapes from core v11 (v2/v1), counterblock (v9) and indexd.
+# monapablock M2: collect response shapes from core v11 (v2/v1) and counterblock (v9).
 # Usage:  ADDR=<busy address> bash m2_collect.sh
 # Output: ./m2_collect/ and m2_collect.tar.gz
 # The results are kept, trimmed, in test/fixtures/m2/ (see its README).
@@ -10,7 +10,6 @@ CORE="${CORE:-http://127.0.0.1:5030}"          # core v11 API v2 (--api-port)
 CORE_RPC="${CORE_RPC:-http://127.0.0.1:5130}"  # core v11 API v1 JSON-RPC (--rpc-port; only with --enable-api-v1)
 CORE_RPC_AUTH="${CORE_RPC_AUTH:-}"             # user:password when core has --rpc-password
 CB="${CB:-http://127.0.0.1:4100/api/}"          # counterblock v9 JSON-RPC
-INDEXD="${INDEXD:-http://127.0.0.1:8432}"       # indexd REST
 ADDR="${ADDR:?set ADDR to an address with many txs and some assets}"
 ASSET="${ASSET:-XMP}"                           # an asset with issuances (a named one is better)
 OUT=./m2_collect
@@ -70,16 +69,6 @@ post v1_get_balances   "$CORE_RPC/" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"
 post v1_api_path       "$CORE_RPC/api/" '{"jsonrpc":"2.0","id":1,"method":"get_running_info","params":{}}'
 post v1_sql            "$CORE_RPC/" '{"jsonrpc":"2.0","id":1,"method":"sql","params":{"query":"select 1"}}'
 curl -sS -m 10 -D "$OUT/v2_headers.txt" -o /dev/null "$CORE/v2/blocks/last"
-
-echo "== indexd"
-get ix_status          "$INDEXD/status"
-get ix_utxos           "$INDEXD/a/$ADDR/utxos"
-get ix_txs             "$INDEXD/a/$ADDR/txs"
-get ix_txs_verbose     "$INDEXD/a/$ADDR/txs?verbose=1"
-get ix_txs_page        "$INDEXD/a/$ADDR/txs?verbose=1&page=1&per_page=3"
-get ix_txos            "$INDEXD/a/$ADDR/txos"
-get ix_pubkey          "$INDEXD/a/$ADDR/pubkey"
-get ix_balance         "$INDEXD/a/$ADDR/balance"
 
 echo "== counterblock (v9)"
 get cb_status_get      "$CB"

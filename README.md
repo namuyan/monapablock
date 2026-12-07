@@ -20,7 +20,8 @@ a small read-only web UI. Work in progress.
 
 - Node.js 22.18 以上（推奨 24 LTS）。TypeScript をビルドせずに実行します（型の除去は Node が行う）
 - counterparty-core v11（Monaparty 版）の API v2
-- （任意）indexd・Monacoin Core の RPC・IPFS（kubo）の API
+- Monacoin Core の RPC（`addrindex` と Esplora・UTXO 系に必要。`txindex=1`）
+- （任意）IPFS（kubo）の API
 
 ## 使い方
 
@@ -31,8 +32,21 @@ node src/cli.ts config   # 設定の確認
 node src/cli.ts index            # core から取り込む（Ctrl+C で止める。続きから再開）
 node src/cli.ts status           # 取り込んだ高さ
 node src/cli.ts reindex [高さ]   # その高さより上を消す（省略で全部）。続きは index で作り直す
-node src/cli.ts serve            # API（JSON-RPC・/v2 の proxy・Esplora）。index と並べて動かす
+node src/cli.ts addrindex        # Monacoin Core からアドレスの索引（UTXO など）を作る。index と並べて動かす
+node src/cli.ts serve            # API（JSON-RPC・/v2 の proxy・Esplora）。index・addrindex と並べて動かす
 ```
+
+### アドレスの索引（addrindex、indexd の代わり）
+
+`addrindex` は Monacoin Core（`MB_BACKEND_RPC_URL`）から genesis 以降の全ブロックを読み、`MB_DATA_DIR/addrindex.db` に次の 3 つだけを持ちます。
+
+- UTXO（スクリプトごと。OP_RETURN は除く）
+- アドレスごとの直近の取引（`MB_ADDR_HISTORY` 件。全履歴は持たない）
+- アドレスごとの公開鍵 1 つ（P2PKH・P2WPKH の支払い入力、P2PK の出力から。core の `search_pubkey`・`get_pubkey_for_address` 用）
+
+使った出力は直近 `MB_ADDR_UNDO_BLOCKS`（既定 1,000）ブロック分を残し、再編成（reorg）のときは 1 ブロックずつ戻します。それより深い再編成では止まるので、`addrindex.db` を消して作り直してください。未承認の取引は扱いません。
+
+`get_chain_address_info`・`get_pubkey_for_address` と `/esplora/*` はこの索引を使います。`/esplora/address/<a>/txs` の取引の中身は Monacoin Core の `getrawtransaction` で取るので、Monacoin Core に `txindex=1` が要ります。
 
 Docker: `docker build -t monapablock .` → `docker run -v <dir>:/data -e MB_CORE_URL=... monapablock index`（`serve` も同じイメージ）。
 
@@ -48,7 +62,7 @@ Docker: `docker build -t monapablock .` → `docker run -v <dir>:/data -e MB_COR
 | `GET /api`・`/api/`                                            | counterblock と同じキーの状態 JSON（200・500・510・511）                                                                                                                                                                                                                                                                                                                                                                                           |
 | `GET /healthz`                                                 | `Healthy`（200）／`Unhealthy`（503）                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `/v2/*`                                                        | core の API v2 へそのまま転送（GET。POST は `MB_V2_POST_PATHS` だけ）。IP ごとのレート制限と、新しいブロックまでの GET のキャッシュ（mempool・compose・`/v2/bitcoin/*` は除く。`x-monapablock-cache: HIT/MISS`）                                                                                                                                                                                                                                   |
-| `GET /esplora/address/<a>/utxo`・`/txs`・`/txs/chain[/<txid>]` | Esplora 形式（indexd と Monacoin Core から作る。core の `--electrs-url` に `http://<host>:<port>/esplora` を指定できる）                                                                                                                                                                                                                                                                                                                           |
+| `GET /esplora/address/<a>/utxo`・`/txs`・`/txs/chain[/<txid>]` | Esplora 形式（アドレスの索引と Monacoin Core から作る。core の `--electrs-url` に `http://<host>:<port>/esplora` を指定できる）                                                                                                                                                                                                                                                                                                                    |
 
 負荷の測定: `ADDR=<アドレス> bash scripts/bench.sh http://127.0.0.1:4100`（autocannon を npx で使う。`MB_RATE_LIMIT=0` か同じホストから測る）。
 
@@ -68,41 +82,44 @@ example.com {
 
 #### ワーカー数
 
-ワーカー数は起動時に固定です（負荷に応じて増減する仕組みは入れていません）。重い処理の多くは core・indexd 側で、monapablock は待つだけなので、2 ワーカーで `/v2` の proxy を毎秒約 2,000 件捌けました（開発環境、応答の速い偽の core で測定）。CPU の空きに合わせて 2〜4 で十分で、増やすほどメモリ（1 つ 100〜250 MB）とワーカーごとのキャッシュが増えます。core への同時リクエストとレート制限は全ワーカーの合計で指定します。
+ワーカー数は起動時に固定です（負荷に応じて増減する仕組みは入れていません）。重い処理の多くは core 側で、monapablock は待つだけなので、2 ワーカーで `/v2` の proxy を毎秒約 2,000 件捌けました（開発環境、応答の速い偽の core で測定）。CPU の空きに合わせて 2〜4 で十分で、増やすほどメモリ（1 つ 100〜250 MB）とワーカーごとのキャッシュが増えます。core への同時リクエストとレート制限は全ワーカーの合計で指定します。
 
 core 自体を reparse・rollback したとき（ブロックのハッシュは同じで event_index が振り直される）は、`index` の起動時に検出して止まります。表示される高さで `reindex` してください。
 
 ## 設定（環境変数）
 
-| 変数                          | 既定値                                                     | 内容                                                                                                                                          |
-| ----------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MB_NETWORK`                  | `mainnet`                                                  | `mainnet`・`testnet4`・`regtest`                                                                                                              |
-| `MB_DATA_DIR`                 | `~/.monapablock/<network>`                                 | DB の置き場（`~` は家のディレクトリに展開。network ごとに分ける）                                                                             |
-| `MB_CORE_URL`                 | `http://127.0.0.1:5030`（testnet4 15030、regtest 24000）   | counterparty-core（v11、Monaparty 版）の API v2。起動時に繋がらなければ繋がるまで待つ                                                         |
-| `MB_CORE_ZMQ_URL`             | なし                                                       | core の ZMQ（新ブロックの合図だけに使う）                                                                                                     |
-| `MB_POLL_INTERVAL_MS`         | `3000`                                                     | ZMQ が無いときのポーリング間隔                                                                                                                |
-| `MB_HOST`・`MB_PORT`          | `127.0.0.1`・4100（testnet4 14100、regtest 24200）         | 待ち受け（4100・14100 は v9 の counterblock と同じ番号。並べて動かすときは変える）                                                            |
-| `MB_WORKERS`                  | `2`                                                        | API のワーカー数（プロセス）。1 つ約 100 MB、負荷とキャッシュで 250 MB 前後まで増える。下の「ワーカー数」                                     |
-| `MB_TRUST_PROXY`              | `false`                                                    | リバースプロキシ（Caddy など）の `X-Forwarded-For` を信用する                                                                                 |
-| `MB_RPC_PATHS`                | `/api,/api/`                                               | JSON-RPC と状態 JSON を受けるパス                                                                                                             |
-| `MB_CORS_ALLOW_ORIGIN`        | `*`                                                        | CORS                                                                                                                                          |
-| `MB_QUOTE_ASSETS`             | `MONA,XMONA,XMP,SPACEMONA,CHAOSMONA,MPYEN,MONANA`          | ペアの相手（quote）の優先順                                                                                                                   |
-| `MB_MARKET_LIST_QUOTE_ASSETS` | `XMP,XMONA,MONA`                                           | マーケット一覧の並び                                                                                                                          |
-| `MB_CORE_RPC_URL`             | なし（無効）                                               | core の API v1（`--enable-api-v1` のときの `--rpc-port`）。`proxy_to_counterpartyd` だけが使う。認証は `http://user:pass@host:port`           |
-| `MB_CORE_CONCURRENCY`         | `8`                                                        | 全ワーカー合計の core への同時リクエストの上限（各ワーカーは割った値。core の waitress は既定 10 スレッド）                                   |
-| `MB_RATE_LIMIT`               | `30`                                                       | `/v2/*`・`/esplora/*` の IP ごとの回数（0 で無効）。counterblock 互換の JSON-RPC には掛けない                                                 |
-| `MB_RATE_WINDOW_MS`           | `30000`                                                    | 上の回数を数える時間（ミリ秒）                                                                                                                |
-| `MB_RATE_LIMIT_EXEMPT`        | `127.0.0.1,::1,::ffff:127.0.0.1`                           | レート制限しない IP（同じホストの core が Esplora を呼ぶため）                                                                                |
-| `MB_V2_CACHE_MB`              | `64`                                                       | ワーカーごとの `/v2` 応答キャッシュの上限（MB、0 で無効。1 件 512 KB まで）                                                                   |
-| `MB_UPSTREAM_TIMEOUT_MS`      | `30000`                                                    | core・indexd・Monacoin Core への時間切れ                                                                                                      |
-| `MB_CACHE_ENTRIES`            | `5000`                                                     | ワーカーごとの応答キャッシュ（新しいブロックで空にする）                                                                                      |
-| `MB_V2_PROXY`                 | `true`                                                     | `/v2/*` を core へ転送する                                                                                                                    |
-| `MB_V2_POST_PATHS`            | `/v2/bitcoin/transactions,/v2/bitcoin/transactions/decode` | `/v2` の proxy で POST を許すパス                                                                                                             |
-| `MB_BODY_LIMIT`               | `1048576`                                                  | リクエスト本文の上限（バイト）                                                                                                                |
-| `MB_INDEXD_URL`               | なし                                                       | UTXO の取得元（Esplora アダプタ）                                                                                                             |
-| `MB_BACKEND_RPC_URL`          | なし                                                       | Monacoin Core の RPC（`http://user:pass@host:port`）。Esplora の入力（prevout）の取得に使う。無ければ core の `/v2/bitcoin/transactions` 経由 |
-| `MB_IPFS_API_URL`             | なし                                                       | IPFS（kubo）の API                                                                                                                            |
-| `MB_LOG_LEVEL`                | `info`                                                     | ログの詳しさ                                                                                                                                  |
+| 変数                          | 既定値                                                     | 内容                                                                                                                                                                        |
+| ----------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MB_NETWORK`                  | `mainnet`                                                  | `mainnet`・`testnet4`・`regtest`                                                                                                                                            |
+| `MB_DATA_DIR`                 | `~/.monapablock/<network>`                                 | DB の置き場（`~` は家のディレクトリに展開。network ごとに分ける）                                                                                                           |
+| `MB_CORE_URL`                 | `http://127.0.0.1:5030`（testnet4 15030、regtest 24000）   | counterparty-core（v11、Monaparty 版）の API v2。起動時に繋がらなければ繋がるまで待つ                                                                                       |
+| `MB_CORE_ZMQ_URL`             | なし                                                       | core の ZMQ（新ブロックの合図だけに使う）                                                                                                                                   |
+| `MB_POLL_INTERVAL_MS`         | `3000`                                                     | ZMQ が無いときのポーリング間隔                                                                                                                                              |
+| `MB_HOST`・`MB_PORT`          | `127.0.0.1`・4100（testnet4 14100、regtest 24200）         | 待ち受け（4100・14100 は v9 の counterblock と同じ番号。並べて動かすときは変える）                                                                                          |
+| `MB_WORKERS`                  | `2`                                                        | API のワーカー数（プロセス）。1 つ約 100 MB、負荷とキャッシュで 250 MB 前後まで増える。下の「ワーカー数」                                                                   |
+| `MB_TRUST_PROXY`              | `false`                                                    | リバースプロキシ（Caddy など）の `X-Forwarded-For` を信用する                                                                                                               |
+| `MB_RPC_PATHS`                | `/api,/api/`                                               | JSON-RPC と状態 JSON を受けるパス                                                                                                                                           |
+| `MB_CORS_ALLOW_ORIGIN`        | `*`                                                        | CORS                                                                                                                                                                        |
+| `MB_QUOTE_ASSETS`             | `MONA,XMONA,XMP,SPACEMONA,CHAOSMONA,MPYEN,MONANA`          | ペアの相手（quote）の優先順                                                                                                                                                 |
+| `MB_MARKET_LIST_QUOTE_ASSETS` | `XMP,XMONA,MONA`                                           | マーケット一覧の並び                                                                                                                                                        |
+| `MB_CORE_RPC_URL`             | なし（無効）                                               | core の API v1（`--enable-api-v1` のときの `--rpc-port`）。`proxy_to_counterpartyd` だけが使う。認証は `http://user:pass@host:port`                                         |
+| `MB_CORE_CONCURRENCY`         | `8`                                                        | 全ワーカー合計の core への同時リクエストの上限（各ワーカーは割った値。core の waitress は既定 10 スレッド）                                                                 |
+| `MB_RATE_LIMIT`               | `30`                                                       | `/v2/*`・`/esplora/*` の IP ごとの回数（0 で無効）。counterblock 互換の JSON-RPC には掛けない                                                                               |
+| `MB_RATE_WINDOW_MS`           | `30000`                                                    | 上の回数を数える時間（ミリ秒）                                                                                                                                              |
+| `MB_RATE_LIMIT_EXEMPT`        | `127.0.0.1,::1,::ffff:127.0.0.1`                           | レート制限しない IP（同じホストの core が Esplora を呼ぶため）                                                                                                              |
+| `MB_V2_CACHE_MB`              | `64`                                                       | ワーカーごとの `/v2` 応答キャッシュの上限（MB、0 で無効。1 件 512 KB まで）                                                                                                 |
+| `MB_UPSTREAM_TIMEOUT_MS`      | `30000`                                                    | core・Monacoin Core への時間切れ                                                                                                                                            |
+| `MB_CACHE_ENTRIES`            | `5000`                                                     | ワーカーごとの応答キャッシュ（新しいブロックで空にする）                                                                                                                    |
+| `MB_V2_PROXY`                 | `true`                                                     | `/v2/*` を core へ転送する                                                                                                                                                  |
+| `MB_V2_POST_PATHS`            | `/v2/bitcoin/transactions,/v2/bitcoin/transactions/decode` | `/v2` の proxy で POST を許すパス                                                                                                                                           |
+| `MB_BODY_LIMIT`               | `1048576`                                                  | リクエスト本文の上限（バイト）                                                                                                                                              |
+| `MB_BACKEND_RPC_URL`          | なし                                                       | Monacoin Core の RPC（`http://user:pass@host:port`）。`addrindex` に必須。Esplora の取引・入力（prevout）の取得にも使う（無ければ core の `/v2/bitcoin/transactions` 経由） |
+| `MB_ADDR_UNDO_BLOCKS`         | `1000`                                                     | `addrindex` が再編成に備えて残すブロック数                                                                                                                                  |
+| `MB_ADDR_HISTORY`             | `50`                                                       | アドレスごとに残す直近の取引の数（Esplora の `/txs` は 25 件ずつ）                                                                                                          |
+| `MB_ADDR_BATCH`               | `50`                                                       | `addrindex` が 1 回の JSON-RPC バッチで取るブロック数                                                                                                                       |
+| `MB_ADDR_CACHE_MB`            | `128`                                                      | `addrindex` の SQLite のページキャッシュ（MB）                                                                                                                              |
+| `MB_IPFS_API_URL`             | なし                                                       | IPFS（kubo）の API                                                                                                                                                          |
+| `MB_LOG_LEVEL`                | `info`                                                     | ログの詳しさ                                                                                                                                                                |
 
 ## ライセンス
 

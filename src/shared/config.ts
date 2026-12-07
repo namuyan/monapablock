@@ -60,7 +60,7 @@ export interface Config {
   rateLimitExempt: string[];
   /** Bytes of proxied /v2 GET responses cached per worker (0 disables). */
   v2CacheBytes: number;
-  /** Timeout for requests to core, indexd and Monacoin Core. */
+  /** Timeout for requests to core and Monacoin Core. */
   upstreamTimeoutMs: number;
   /** Entries in the per-worker response cache (cleared on every new block). */
   cacheEntries: number;
@@ -71,10 +71,21 @@ export interface Config {
   /** Largest accepted request body in bytes. */
   bodyLimit: number;
 
-  /** UTXO source for the Esplora adapter (indexd REST). */
-  indexdUrl: string | null;
-  /** Monacoin Core RPC for data that core does not expose, e.g. http://user:pass@127.0.0.1:9402 */
+  /**
+   * Monacoin Core RPC, e.g. http://user:pass@127.0.0.1:9402. Required by `addrindex` (blocks)
+   * and by the Esplora /txs endpoints (getrawtransaction; Monacoin Core needs txindex=1).
+   */
   backendRpcUrl: string | null;
+  /** Address index (UTXOs, recent transactions, public keys) built by `addrindex`. */
+  addrDbPath: string;
+  /** Blocks of spent outputs kept for rollbacks; deeper reorganizations need a rebuild. */
+  addrUndoBlocks: number;
+  /** Newest transactions kept per address (Esplora /txs pages are 25). */
+  addrHistory: number;
+  /** Blocks fetched per JSON-RPC batch by `addrindex`. */
+  addrBatch: number;
+  /** SQLite page cache of the `addrindex` writer, in MB. */
+  addrCacheMb: number;
   /** IPFS (kubo) HTTP API for extended asset info, e.g. http://127.0.0.1:5001 */
   ipfsApiUrl: string | null;
 }
@@ -171,7 +182,11 @@ export function loadConfig(env: Env = process.env): Config {
       "/v2/bitcoin/transactions/decode",
     ]),
     bodyLimit: Math.max(1024, int(env, "MB_BODY_LIMIT", 1_048_576)),
-    indexdUrl: optStr(env, "MB_INDEXD_URL"),
+    addrDbPath: path.join(dataDir, "addrindex.db"),
+    addrUndoBlocks: Math.max(10, int(env, "MB_ADDR_UNDO_BLOCKS", 1000)),
+    addrHistory: Math.max(1, int(env, "MB_ADDR_HISTORY", 50)),
+    addrBatch: Math.max(1, int(env, "MB_ADDR_BATCH", 50)),
+    addrCacheMb: Math.max(2, int(env, "MB_ADDR_CACHE_MB", 128)),
     backendRpcUrl: optStr(env, "MB_BACKEND_RPC_URL"),
     ipfsApiUrl: optStr(env, "MB_IPFS_API_URL"),
   };
@@ -185,7 +200,6 @@ export function redactConfig(config: Config): Config {
     backendRpcUrl: mask(config.backendRpcUrl),
     coreUrl: mask(config.coreUrl) ?? "",
     coreRpcUrl: mask(config.coreRpcUrl),
-    indexdUrl: mask(config.indexdUrl),
     ipfsApiUrl: mask(config.ipfsApiUrl),
   };
 }

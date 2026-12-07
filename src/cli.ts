@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 import cluster from "node:cluster";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { AddrReader, openAddrDb } from "./addrindex/db.ts";
+import { AddrIndexError, AddrIndexer } from "./addrindex/indexer.ts";
+import { JsonRpcClient } from "./api/upstreams.ts";
 import { CoreClient } from "./core-client/client.ts";
 import { getMeta, lastBlock, openDb, rollbackTo, SCHEMA_VERSION } from "./indexer/db.ts";
 import { Indexer, IndexerError } from "./indexer/indexer.ts";
@@ -14,6 +17,7 @@ const USAGE = `usage: monapablock <command>
 commands:
   index             follow counterparty-core and build the aggregate database
   reindex [height]  delete indexed data above <height> (everything if omitted); \`index\` rebuilds it
+  addrindex         follow Monacoin Core and build the address index (UTXOs, replaces indexd)
   status            print the indexed height and schema version
   serve             serve the counterblock-compatible API, the /v2 proxy, Esplora and the UI
   config            print the effective configuration (secrets masked)
@@ -56,6 +60,41 @@ async function index(): Promise<number> {
   }
 }
 
+async function addrindex(): Promise<number> {
+  const config = loadConfig();
+  const log = createLogger(config.logLevel, "addrindex");
+  if (!config.backendRpcUrl) {
+    log.error("MB_BACKEND_RPC_URL (Monacoin Core RPC) is required");
+    return 1;
+  }
+  const db = openAddrDb(config.addrDbPath, { cacheMb: config.addrCacheMb });
+  const rpc = new JsonRpcClient(config.backendRpcUrl, Math.max(config.upstreamTimeoutMs, 120_000));
+  const indexer = new AddrIndexer(db, rpc, log, config);
+  const ac = new AbortController();
+  const stop = () => {
+    log.info("stopping");
+    ac.abort();
+  };
+  process.once("SIGINT", stop);
+  process.once("SIGTERM", stop);
+  log.info(
+    { config: redactConfig(config), version: version(), tip: indexer.tip()?.height ?? null },
+    "starting address indexer",
+  );
+  try {
+    await indexer.run(ac.signal);
+    return 0;
+  } catch (e) {
+    log.error(
+      { err: (e as Error).message },
+      e instanceof AddrIndexError ? "addrindex stopped" : "addrindex crashed",
+    );
+    return 1;
+  } finally {
+    db.close();
+  }
+}
+
 function reindex(arg: string | undefined): number {
   const config = loadConfig();
   const height = arg === undefined ? config.startBlock - 1 : Number(arg);
@@ -86,6 +125,7 @@ async function serveWorker(): Promise<number> {
   const stop = async () => {
     await app.close();
     ctx.db?.close();
+    ctx.addr.close();
     process.exit(0);
   };
   process.once("SIGINT", stop);
@@ -137,10 +177,18 @@ async function serve(): Promise<number> {
 function status(): number {
   const config = loadConfig();
   const db = openDb(config.dbPath);
+  let addrTip: number | null = null;
+  if (existsSync(config.addrDbPath)) {
+    const addr = openAddrDb(config.addrDbPath, { readonly: true });
+    addrTip = new AddrReader(addr).tip()?.height ?? null;
+    addr.close();
+  }
   try {
     const tip = lastBlock(db);
     console.log(
       stringifyJson({
+        addrindex_db: config.addrDbPath,
+        addrindex_last_block: addrTip,
         network: getMeta(db, "network"),
         db: config.dbPath,
         schema_version: SCHEMA_VERSION,
@@ -168,6 +216,8 @@ export async function main(argv: string[]): Promise<number> {
       return index();
     case "reindex":
       return reindex(arg);
+    case "addrindex":
+      return addrindex();
     case "status":
       return status();
     case "serve":
