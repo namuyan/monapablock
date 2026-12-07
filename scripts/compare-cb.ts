@@ -15,6 +15,7 @@
  *   --out DIR        where answers and diffs are written (compare-out)
  *   --interval MS    pause between requests to the external API (3100: 20 per minute)
  *   --reuse          use saved external answers in --out instead of asking again
+ *                    (saved HTTP error pages are asked again)
  *   --offline        compare the answers saved in --out only (no requests)
  *   --tol X          relative tolerance for numbers (0 = exact)
  *   --strict         also compare the fields listed as known differences
@@ -207,6 +208,10 @@ function builtinCases(): Case[] {
   if (addr) {
     cases.push(
       { method: "get_owned_assets", params: { addresses: [addr] } },
+      {
+        method: "get_raw_transactions",
+        params: { address: addr, start_ts: today - 60 * 86_400, end_ts: today - 1 },
+      },
       ...["XMP", ...tracked].map((a) => ({
         name: `get_balance_history.${a}`,
         method: "get_balance_history",
@@ -432,6 +437,13 @@ function short(v: unknown): string {
   return s.length > 120 ? `${s.slice(0, 117)}...` : s;
 }
 
+/** A saved counterblock answer worth reusing (not an HTML error page such as a 504/525). */
+function reusable(file: string): boolean {
+  if (!existsSync(file)) return false;
+  const body = parseJson(readFileSync(file, "utf8"));
+  return !(typeof body === "object" && body !== null && "(not json)" in body);
+}
+
 function fileName(c: Case): string {
   return (c.name ?? c.method).replace(/[^A-Za-z0-9._-]/g, "_");
 }
@@ -461,7 +473,7 @@ async function main(): Promise<number> {
     cases = cases.filter((c) => existsSync(join(opt.out, `${fileName(c)}.local.json`)));
   const external = opt.offline
     ? []
-    : cases.filter((c) => !(opt.reuse && existsSync(join(opt.out, `${fileName(c)}.ext.json`))));
+    : cases.filter((c) => !(opt.reuse && reusable(join(opt.out, `${fileName(c)}.ext.json`))));
   console.error(
     `${cases.length} cases; ${external.length} external requests (about ${Math.ceil((external.length * interval) / 60000)} min)`,
   );
@@ -480,7 +492,7 @@ async function main(): Promise<number> {
       const params = stringifyJson(c.params);
       // reuse only answers to the same params (files from older runs have no params file)
       const sameParams = !existsSync(paramsFile) || readFileSync(paramsFile, "utf8") === params;
-      if ((opt.offline || (opt.reuse && sameParams)) && existsSync(extFile)) {
+      if (opt.offline ? existsSync(extFile) : opt.reuse && sameParams && reusable(extFile)) {
         ext = { status: 0, body: parseJson(readFileSync(extFile, "utf8")), ms: 0 };
       } else {
         ext = await call(opt.ext, c, true);
