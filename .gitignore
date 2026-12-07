@@ -6,3 +6,4 @@ data/
 web/dist/
 .env
 coverage/
+compare-out/
