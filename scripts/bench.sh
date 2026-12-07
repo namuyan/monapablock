@@ -18,6 +18,11 @@ rpc() {
     -b "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}" "$URL/api/"
 }
 
+# Show whether the /v2 case reaches core: MB_V2_CACHE_MB=0 must be set on `serve`, not on this script.
+V2_CACHE=$(curl -s -o /dev/null -D - "$URL/v2/addresses/$ADDR/balances?limit=100" | tr -d '\r' |
+  awk -F': ' 'tolower($1)=="x-monapablock-cache"{print $2}')
+echo "/v2 cache of serve: ${V2_CACHE:-off (no x-monapablock-cache header; requests reach core)}"
+
 echo "== is_ready (no upstream)";                 rpc is_ready '{}'
 echo "== get_normalized_balances (cached)";      rpc get_normalized_balances "{\"addresses\":[\"$ADDR\"]}"
 echo "== /v2/addresses/<a>/balances (proxy)";     "${AC[@]}" "$URL/v2/addresses/$ADDR/balances?limit=100"

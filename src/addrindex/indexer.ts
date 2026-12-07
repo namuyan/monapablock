@@ -45,6 +45,8 @@ export class AddrIndexer {
   private readonly log: Logger;
   private readonly cfg: AddrIndexConfig;
   private readonly stmt;
+  /** Monacoin Core's height at the last step (for the progress log). */
+  private chainHeight: number | null = null;
 
   constructor(db: AddrDb, rpc: JsonRpcClient, log: Logger, cfg: AddrIndexConfig) {
     this.db = db;
@@ -114,6 +116,7 @@ export class AddrIndexer {
   /** Index (or roll back) one batch. Returns the number of blocks changed (0 when caught up). */
   async step(): Promise<number> {
     const chainHeight = await this.rpc.call<number>("getblockcount", []);
+    this.chainHeight = chainHeight;
     const tip = this.tip();
     if (tip) {
       const hash =
@@ -281,10 +284,19 @@ export class AddrIndexer {
         since += n;
         const now = Date.now();
         if (now - lastLog >= 10_000) {
+          const height = this.tip()?.height ?? null;
+          const rate = (since * 1000) / (now - lastLog);
+          const left =
+            height !== null && this.chainHeight !== null
+              ? Math.max(0, this.chainHeight - height)
+              : null;
           this.log.info(
             {
-              height: this.tip()?.height ?? null,
-              blocksPerSec: Math.round((since * 1000) / (now - lastLog)),
+              height,
+              chainHeight: this.chainHeight,
+              blocksPerSec: Math.round(rate),
+              // minutes to the chain tip at the current rate (later blocks hold more transactions)
+              etaMin: left !== null && rate > 0 ? Math.round(left / rate / 60) : null,
             },
             "progress",
           );
