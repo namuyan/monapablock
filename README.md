@@ -31,7 +31,7 @@ npm run check            # 型検査・lint・テスト
 node src/cli.ts config   # 設定の確認
 node src/cli.ts index            # core から取り込む（Ctrl+C で止める。続きから再開）
 node src/cli.ts status           # 取り込んだ高さ
-node src/cli.ts reindex [高さ]   # その高さより上を消す（省略で全部）。続きは index で作り直す
+node src/cli.ts reindex [高さ]   # その高さより上を消す（省略で全部）。消す前に確認する（端末でなければ --yes が必要）。続きは index で作り直す
 node src/cli.ts addrindex        # Monacoin Core からアドレスの索引（UTXO など）を作る。index と並べて動かす
 node src/cli.ts serve            # API（JSON-RPC・/v2 の proxy・Esplora）。index・addrindex と並べて動かす
 ```

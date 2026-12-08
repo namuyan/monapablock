@@ -112,7 +112,7 @@ describe("thumbs: making", () => {
     );
     const opts = { apiUrl: "http://kubo:5001", dir, fetch: node.f, now: () => now, ...SIZE };
     let r = await makeThumbs(db, opts);
-    assert.deepEqual(r, { made: 1, invalid: 1, failed: 1, left: 1 });
+    assert.deepEqual(r, { ok: 1, made: 1, invalid: 1, failed: 1, left: 1 });
     const file = thumbPath(dir, CID1);
     assert.equal((await meta(file)).format, "webp");
     const row = (cid: string) =>
@@ -128,7 +128,7 @@ describe("thumbs: making", () => {
     // nothing due: the node is not asked
     node.calls.length = 0;
     r = await makeThumbs(db, opts);
-    assert.deepEqual(r, { made: 0, invalid: 0, failed: 0, left: 1 });
+    assert.deepEqual(r, { ok: 1, made: 0, invalid: 0, failed: 0, left: 1 });
     assert.deepEqual(node.calls, []);
 
     // the node got CID3; a deleted file is made again
@@ -141,7 +141,7 @@ describe("thumbs: making", () => {
       ]),
     );
     r = await makeThumbs(db, { ...opts, fetch: later.f });
-    assert.deepEqual(r, { made: 2, invalid: 0, failed: 0, left: 0 });
+    assert.deepEqual(r, { ok: 2, made: 2, invalid: 0, failed: 0, left: 0 });
     assert.deepEqual(later.calls.sort(), [CID1, CID3]);
 
     // new size settings: everything is made again

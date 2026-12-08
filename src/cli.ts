@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import cluster from "node:cluster";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { AddrReader, openAddrDb } from "./addrindex/db.ts";
 import { AddrIndexError, AddrIndexer } from "./addrindex/indexer.ts";
@@ -16,7 +17,9 @@ const USAGE = `usage: monapablock <command>
 
 commands:
   index             follow counterparty-core and build the aggregate database
-  reindex [height]  delete indexed data above <height> (everything if omitted); \`index\` rebuilds it
+  reindex [height] [--yes]
+                    delete indexed data above <height> (everything if omitted); \`index\` rebuilds it.
+                    asks before deleting (without a terminal, --yes is required)
   addrindex         follow Monacoin Core and build the address index (UTXOs, replaces indexd)
   status            print the indexed height and schema version
   serve             serve the counterblock-compatible API, the /v2 proxy, Esplora and the UI
@@ -95,7 +98,18 @@ async function addrindex(): Promise<number> {
   }
 }
 
-function reindex(arg: string | undefined): number {
+async function confirm(question: string): Promise<boolean> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return /^y(es)?$/i.test((await rl.question(question)).trim());
+  } finally {
+    rl.close();
+  }
+}
+
+async function reindex(args: string[]): Promise<number> {
+  const yes = args.includes("--yes") || args.includes("-y");
+  const arg = args.find((a) => a !== "--yes" && a !== "-y");
   const config = loadConfig();
   const height = arg === undefined ? config.startBlock - 1 : Number(arg);
   if (!Number.isInteger(height) || height < -1) {
@@ -104,6 +118,25 @@ function reindex(arg: string | undefined): number {
   }
   const db = openDb(config.dbPath);
   try {
+    const tip = lastBlock(db)?.block_index ?? null;
+    if (tip === null || tip <= height) {
+      console.log(`nothing to delete: the indexed height is ${tip ?? "none"}`);
+      return 0;
+    }
+    const what =
+      arg === undefined
+        ? `ALL indexed data (blocks ${config.startBlock}..${tip}); \`index\` takes hours to rebuild it`
+        : `indexed data of blocks ${height + 1}..${tip} (${tip - height} blocks)`;
+    if (!yes) {
+      if (!process.stdin.isTTY) {
+        console.error(`reindex would delete ${what}. Add --yes to do it.`);
+        return 1;
+      }
+      if (!(await confirm(`This deletes ${what} from ${config.dbPath}.\nContinue? [y/N] `))) {
+        console.log("cancelled");
+        return 1;
+      }
+    }
     const deleted = rollbackTo(db, height);
     console.log(
       `deleted ${deleted} rows above block ${height}; run \`monapablock index\` to rebuild`,
@@ -204,7 +237,7 @@ function status(): number {
 }
 
 export async function main(argv: string[]): Promise<number> {
-  const [command, arg] = argv;
+  const [command, ...args] = argv;
   switch (command) {
     case "version":
       console.log(version());
@@ -215,7 +248,7 @@ export async function main(argv: string[]): Promise<number> {
     case "index":
       return index();
     case "reindex":
-      return reindex(arg);
+      return reindex(args);
     case "addrindex":
       return addrindex();
     case "status":

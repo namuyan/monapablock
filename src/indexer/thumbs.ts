@@ -44,6 +44,8 @@ export interface ThumbOptions extends ThumbSize {
 }
 
 export interface ThumbResult {
+  /** Thumbnails that exist. */
+  ok: number;
   made: number;
   invalid: number;
   failed: number;
@@ -147,6 +149,14 @@ async function exists(p: string): Promise<boolean> {
 /** One pass: queue new card CIDs, re-queue deleted files, make what is due. */
 export async function makeThumbs(db: Db, opts: ThumbOptions, log?: Logger): Promise<ThumbResult> {
   const now = () => Math.floor((opts.now ?? Date.now)() / 1000);
+  // a missing sharp (e.g. `npm ci` not run after an update) must not count as a failure of every
+  // image: stop the pass with an error the indexer logs
+  try {
+    await loadSharp();
+  } catch (e) {
+    sharpPromise = null;
+    throw new Error(`cannot load sharp (run \`npm ci\`): ${(e as Error).message}`);
+  }
   await mkdir(opts.dir, { recursive: true });
 
   const cids = (
@@ -194,7 +204,7 @@ export async function makeThumbs(db: Db, opts: ThumbOptions, log?: Logger): Prom
        ORDER BY tries, next_try_at, cid LIMIT ?`,
     )
     .all(now(), THUMB_BATCH) as { cid: string; tries: number }[];
-  if (due.length > 0) log?.info({ due: due.length }, "making thumbnails");
+  if (due.length > 0) log?.info({ cards: cids.length, due: due.length }, "making thumbnails");
 
   const setOk = db.prepare(
     `UPDATE ipfs_thumbs SET status = 'ok', tries = 0, last_error = NULL, bytes = ?, width = ?,
@@ -239,12 +249,11 @@ export async function makeThumbs(db: Db, opts: ThumbOptions, log?: Logger): Prom
     }
   };
   await Promise.all(Array.from({ length: THUMB_CONCURRENCY }, worker));
-  const left = (
-    db.prepare("SELECT COUNT(*) AS n FROM ipfs_thumbs WHERE status = 'pending'").get() as {
-      n: number;
-    }
-  ).n;
-  const result = { made, invalid, failed, left };
-  if (made > 0 || invalid > 0 || failed > 0) log?.info(result, "thumbnails");
-  return result;
+  const count = (status: string) =>
+    (
+      db.prepare("SELECT COUNT(*) AS n FROM ipfs_thumbs WHERE status = ?").get(status) as {
+        n: number;
+      }
+    ).n;
+  return { ok: count("ok"), made, invalid, failed, left: count("pending") };
 }

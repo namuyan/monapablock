@@ -60,6 +60,7 @@ export class Indexer {
   private pinAt = 0;
   private pinRun: Promise<void> | null = null;
   private thumbAt = 0;
+  private thumbPasses = 0;
   private thumbRun: Promise<void> | null = null;
 
   constructor(db: Db, core: CoreClient, log: Logger, cfg: IndexerConfig) {
@@ -268,8 +269,12 @@ export class Indexer {
       quality: this.cfg.thumbQuality ?? 80,
       maxBytes: this.cfg.thumbMaxBytes ?? 100 * 1024,
     };
+    const first = this.thumbPasses++ === 0;
     this.thumbRun = makeThumbs(this.db, { apiUrl, dir, ...size }, this.log)
-      .then(() => undefined)
+      .then((r) => {
+        // the first pass after start always reports, later ones when something happened
+        if (first || r.made > 0 || r.invalid > 0 || r.failed > 0) this.log.info(r, "thumbnails");
+      })
       .catch((e: unknown) => {
         this.log.warn({ err: (e as Error).message }, "thumbnail pass failed");
       })
@@ -279,6 +284,9 @@ export class Indexer {
   }
 
   async run(signal: AbortSignal): Promise<void> {
+    if (this.cfg.thumbs === true && !this.cfg.ipfsApiUrl) {
+      this.log.info("thumbnails are not made: MB_IPFS_API_URL is not set");
+    }
     let backoff = 1000;
     // core may still be starting: retry transient errors here too
     for (;;) {

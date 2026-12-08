@@ -376,10 +376,30 @@ ul.cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+ul.cards li {
+  min-width: 0;
+}
 ul.cards a {
   display: grid;
+  /* a long unbroken name must not widen the column (and the image with it) */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.2rem;
   color: var(--fg);
+}
+ul.cards .card-name {
+  /* a title: wraps anywhere, at most 2 lines */
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+ul.cards .card-asset {
+  /* the asset name or longname: one line, cut with "…" (full name on hover) */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 @media (max-width: 40rem) {
   header form {
