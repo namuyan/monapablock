@@ -219,7 +219,8 @@ function builtinCases(): Case[] {
       { method: "get_owned_assets", params: { addresses: [addr] } },
       {
         method: "get_raw_transactions",
-        params: { address: addr, start_ts: today - 60 * 86_400, end_ts: today - 1 },
+        // a short window: counterblock answers 504 for 60 days of a busy address
+        params: { address: addr, start_ts: today - 7 * 86_400, end_ts: today - 1 },
       },
       ...["XMP", ...tracked].map((a) => ({
         name: `get_balance_history.${a}`,
