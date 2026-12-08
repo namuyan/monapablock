@@ -24,10 +24,11 @@ const TYPES: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
-/** Images may come from the configured IPFS gateway when it is on another origin. */
-export function uiCsp(gateway: string | null): string {
-  let img = "'self' data:";
-  if (gateway !== null && /^https?:\/\//.test(gateway)) img += ` ${new URL(gateway).origin}`;
+/** Images may come from the configured thumbnail server or IPFS gateway on another origin. */
+export function uiCsp(...bases: (string | null)[]): string {
+  const origins = new Set<string>();
+  for (const b of bases) if (b !== null && /^https?:\/\//.test(b)) origins.add(new URL(b).origin);
+  const img = ["'self' data:", ...origins].join(" ");
   return [
     "default-src 'self'",
     `img-src ${img}`,
@@ -70,6 +71,7 @@ export function uiConfig(ctx: ApiContext) {
     rpc_path: ctx.config.rpcPaths[0] ?? "/api/",
     v2: ctx.config.v2Proxy,
     ipfs_gateway: ctx.config.uiIpfsGateway,
+    thumb_base: ctx.config.uiThumbBase,
     quote_assets: ctx.config.quoteAssets,
     cards_browse: ctx.config.uiCardsBrowse,
   };
@@ -102,7 +104,7 @@ async function serve(req: FastifyRequest, reply: FastifyReply, rel: string, csp:
 }
 
 export function registerUi(app: FastifyInstance, ctx: ApiContext): void {
-  const csp = uiCsp(ctx.config.uiIpfsGateway);
+  const csp = uiCsp(ctx.config.uiThumbBase, ctx.config.uiIpfsGateway);
   app.get("/", (_req, reply) => reply.redirect("/ui/"));
   app.get("/ui", (_req, reply) => reply.redirect("/ui/"));
   app.get("/ui/config.json", (_req, reply) => {

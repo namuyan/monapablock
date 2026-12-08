@@ -1,5 +1,5 @@
-import { api, useLoad } from "../components.js";
-import { parseMonacard } from "../lib/monacard.js";
+import { api, store, useLoad } from "../components.js";
+import { ipfsUrl, parseMonacard } from "../lib/monacard.js";
 
 /**
  * One asset: get_assets_info, get_monacard_info, get_asset_extended_info, get_asset_history
@@ -34,7 +34,7 @@ export default {
       // MONA and XMP have no issuance history (counterblock answers KeyError)
       if (!["MONA", "XMP"].includes(info.data.asset)) history.run();
     });
-    return { info, card, ext, history, holders, since, parseMonacard };
+    return { info, card, ext, history, holders, since, parseMonacard, ipfsUrl, store };
   },
   template: `
   <section>
@@ -49,7 +49,12 @@ export default {
               <span class="muted">{{ $t("asset.cardOwner") }}: {{ c.owner }}</span><br>
               <a v-if="c.tag" :href="'#/cards?tag=' + encodeURIComponent(c.tag)" class="badge">{{ c.tag }}</a>
               <p>{{ c.desc }}</p>
-              <p class="muted small">CID <code>{{ c.cid }}</code><br>{{ $t("asset.pin") }}: {{ c.pin_status ?? "-" }}</p>
+              <p class="muted small">
+                CID <code>{{ c.cid }}</code><br>{{ $t("asset.pin") }}: {{ c.pin_status ?? "-" }}
+                <template v-if="ipfsUrl(c.cid, store.config.ipfs_gateway)"><br>
+                  <a :href="ipfsUrl(c.cid, store.config.ipfs_gateway)" target="_blank" rel="noopener">{{ $t("asset.fullImage") }}</a>
+                </template>
+              </p>
             </figcaption>
           </figure>
         </load-state>

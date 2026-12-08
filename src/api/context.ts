@@ -160,6 +160,10 @@ export interface ApiContext {
   ipfsRateLimiter: RateLimiter;
   /** IPFS contents served by /ipfs/ (content addressed, never invalidated). */
   ipfsCache: BytesLru;
+  /** Per-IP limit for /thumb/ (this worker's share). */
+  thumbRateLimiter: RateLimiter;
+  /** Thumbnails served by /thumb/. */
+  thumbCache: BytesLru;
   /** fetch for the IPFS node's API. */
   ipfsFetch: typeof fetch;
   version: string;
@@ -220,6 +224,14 @@ export function createContext(
       config.rateLimitExempt,
     ),
     ipfsCache: new BytesLru(config.ipfsCacheBytes),
+    thumbRateLimiter: new RateLimiter(
+      config.thumbRateLimit > 0
+        ? Math.max(1, Math.ceil(config.thumbRateLimit / config.workers))
+        : 0,
+      config.rateWindowMs,
+      config.rateLimitExempt,
+    ),
+    thumbCache: new BytesLru(config.thumbCacheBytes),
     ipfsFetch: base,
     version,
   };

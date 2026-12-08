@@ -11,4 +11,4 @@ export {
   toDate,
 } from "./format.js";
 export { parseJson, stringifyJson } from "./json.js";
-export { ipfsUrl, parseMonacard } from "./monacard.js";
+export { collectTags, ipfsUrl, parseMonacard, thumbUrl } from "./monacard.js";

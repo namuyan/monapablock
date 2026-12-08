@@ -1,7 +1,11 @@
 import { api, store, useLoad } from "../components.js";
+import { collectTags } from "../lib/monacard.js";
+import { ref } from "../vendor/vue.esm-browser.prod.js";
 
-/** Card images are large: 12 at a time (6 × 2). */
-const PAGE = 12;
+/** 24 thumbnails at a time (6 × 4). */
+const PAGE = 24;
+/** Cards read to collect tag suggestions (get_monacards with the typed text as keyword). */
+const HINT_CARDS = 100;
 
 /**
  * get_monacards: the newest Monacards. Older cards are shown for a search (keyword, tag,
@@ -28,7 +32,31 @@ export default {
       (v) => v.total === 0,
     );
     list.run();
-    return { list, filter, params, store, since };
+
+    const tagHints = ref([]);
+    const hintCache = new Map();
+    let timer = null;
+    const suggest = (typed) => {
+      clearTimeout(timer);
+      const v = typed.trim();
+      if (v === "") {
+        tagHints.value = [];
+        return;
+      }
+      timer = setTimeout(async () => {
+        const key = v.toLowerCase();
+        if (!hintCache.has(key)) {
+          try {
+            const r = await api.rpc("get_monacards", { keyword: v, limit: HINT_CARDS });
+            hintCache.set(key, collectTags(r.cards, v));
+          } catch {
+            return; // suggestions are optional
+          }
+        }
+        tagHints.value = hintCache.get(key);
+      }, 300);
+    };
+    return { list, filter, params, store, since, tagHints, suggest };
   },
   computed: {
     searching() {
@@ -58,12 +86,15 @@ export default {
     <h2>{{ $t("cards.title") }}</h2>
     <form class="inline" @submit.prevent="apply">
       <label>{{ $t("cards.keyword") }} <input v-model.trim="filter.keyword" type="search" size="16"></label>
-      <label>{{ $t("cards.tag") }} <input v-model.trim="filter.tag" size="12"></label>
+      <label>{{ $t("cards.tag") }}
+        <input v-model.trim="filter.tag" size="12" list="tag-hints" autocomplete="off" :title="$t('cards.tagHint')" @input="suggest($event.target.value)">
+      </label>
+      <datalist id="tag-hints"><option v-for="t in tagHints" :key="t" :value="t" /></datalist>
       <label>{{ $t("cards.owner") }} <input v-model.trim="filter.owner" size="12"></label>
       <button type="submit">{{ $t("cards.filter") }}</button>
       <a v-if="searching" href="#/cards">{{ $t("cards.clear") }}</a>
     </form>
-    <p v-if="!store.config.ipfs_gateway" class="muted small">{{ $t("cards.noImage") }}</p>
+    <p v-if="!store.config.thumb_base" class="muted small">{{ $t("cards.noImage") }}</p>
     <load-state :state="list" v-slot="{ data }">
       <p class="muted">
         {{ searching ? $t("cards.found", { n: data.total }) : $t("cards.latest", { n: data.cards.length, total: data.total }) }}

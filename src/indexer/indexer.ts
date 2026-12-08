@@ -9,12 +9,26 @@ import { type Db, getMeta, getStoredBlock, lastBlock, rollbackTo, setMeta } from
 import { fetchExtInfo } from "./extinfo-fetch.ts";
 import { PIN_INTERVAL_MS, pinIpfs } from "./ipfs-pin.ts";
 import { compileMarketCaps } from "./marketcap.ts";
+import { makeThumbs, THUMB_INTERVAL_MS } from "./thumbs.ts";
 
 export type IndexerConfig = Pick<
   Config,
   "network" | "pollIntervalMs" | "startBlock" | "maxReorgDepth"
 > &
-  Partial<Pick<Config, "quoteAssets" | "extInfoFetch" | "ipfsApiUrl" | "ipfsPin">>;
+  Partial<
+    Pick<
+      Config,
+      | "quoteAssets"
+      | "extInfoFetch"
+      | "ipfsApiUrl"
+      | "ipfsPin"
+      | "thumbs"
+      | "thumbDir"
+      | "thumbWidth"
+      | "thumbQuality"
+      | "thumbMaxBytes"
+    >
+  >;
 
 /** counterblock fetched extended asset info every hour. */
 const EXTINFO_INTERVAL_MS = 60 * 60 * 1000;
@@ -45,6 +59,8 @@ export class Indexer {
   private extInfoRun: Promise<void> | null = null;
   private pinAt = 0;
   private pinRun: Promise<void> | null = null;
+  private thumbAt = 0;
+  private thumbRun: Promise<void> | null = null;
 
   constructor(db: Db, core: CoreClient, log: Logger, cfg: IndexerConfig) {
     this.db = db;
@@ -241,6 +257,27 @@ export class Indexer {
       });
   }
 
+  /** Start the 5-minute thumbnail pass in the background (not awaited). */
+  private startThumbs(): void {
+    const { ipfsApiUrl: apiUrl, thumbDir: dir } = this.cfg;
+    if (this.cfg.thumbs !== true || !apiUrl || !dir || this.thumbRun !== null) return;
+    if (Date.now() - this.thumbAt < THUMB_INTERVAL_MS) return;
+    this.thumbAt = Date.now();
+    const size = {
+      width: this.cfg.thumbWidth ?? 420,
+      quality: this.cfg.thumbQuality ?? 80,
+      maxBytes: this.cfg.thumbMaxBytes ?? 100 * 1024,
+    };
+    this.thumbRun = makeThumbs(this.db, { apiUrl, dir, ...size }, this.log)
+      .then(() => undefined)
+      .catch((e: unknown) => {
+        this.log.warn({ err: (e as Error).message }, "thumbnail pass failed");
+      })
+      .finally(() => {
+        this.thumbRun = null;
+      });
+  }
+
   async run(signal: AbortSignal): Promise<void> {
     let backoff = 1000;
     // core may still be starting: retry transient errors here too
@@ -285,6 +322,7 @@ export class Indexer {
           await this.compileMarketCaps();
           this.startExtInfoFetch();
           this.startIpfsPin();
+          this.startThumbs();
           await sleep(this.cfg.pollIntervalMs, undefined, { signal }).catch(() => {});
         }
       } catch (e) {

@@ -41,3 +41,37 @@ export function ipfsUrl(cid, gateway) {
   if (!gateway || !/^[A-Za-z0-9]{40,130}$/.test(cid)) return null;
   return gateway + cid;
 }
+
+/**
+ * URL of a card's thumbnail: base + "<cid>.webp" (base "/thumb/" is monapablock's, a WebP of
+ * about 420×600 and under 100 KB). Returns null when no base is configured or the CID looks
+ * wrong. Pages should show these and link to the full image (ipfsUrl) only on request.
+ * @param {string} cid
+ * @param {string|null} base
+ */
+export function thumbUrl(cid, base) {
+  if (!base || !/^[A-Za-z0-9]{40,130}$/.test(cid)) return null;
+  return `${base + cid}.webp`;
+}
+
+/**
+ * Tags of the cards a keyword finds that contain the typed text, most used first. This uses
+ * get_monacards (no API of its own): pass the cards get_monacards returns for
+ * { keyword: typed, limit: 100 }; the suggestions come from those (the newest matches).
+ * @param {{ tag: string|null }[]} cards
+ * @param {string} typed
+ * @param {number} [max]
+ */
+export function collectTags(cards, typed, max = 15) {
+  const key = typed.toLowerCase();
+  const count = new Map();
+  for (const c of cards) {
+    if (typeof c.tag === "string" && c.tag !== "" && c.tag.toLowerCase().includes(key)) {
+      count.set(c.tag, (count.get(c.tag) ?? 0) + 1);
+    }
+  }
+  return [...count]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, max)
+    .map(([tag]) => tag);
+}

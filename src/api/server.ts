@@ -14,6 +14,7 @@ import { ipfsHandler } from "./ipfs-proxy.ts";
 import { handleRpc, type MethodDef, RpcError } from "./jsonrpc.ts";
 import { buildMethods } from "./methods/index.ts";
 import { isCacheableV2 } from "./protect.ts";
+import { thumbHandler } from "./thumbs.ts";
 import { registerUi } from "./ui.ts";
 import { UpstreamError } from "./upstreams.ts";
 
@@ -317,6 +318,10 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
   if (ctx.config.ipfsProxy) {
     const handler = (req: FastifyRequest, reply: FastifyReply) => ipfsHandler(ctx, req, reply);
     app.route({ method: ["GET", "HEAD"], url: "/ipfs/*", handler });
+  }
+  if (ctx.config.thumbs) {
+    const handler = (req: FastifyRequest, reply: FastifyReply) => thumbHandler(ctx, req, reply);
+    app.route({ method: ["GET", "HEAD"], url: "/thumb/*", handler });
   }
   if (ctx.config.ui) registerUi(app, ctx);
 

@@ -1,7 +1,7 @@
 import { ApiError, MonapaClient } from "./lib/client.js";
 import { assetLabel, formatTime, groupDigits, normalizeQuantity, shortHash } from "./lib/format.js";
 import { stringifyJson } from "./lib/json.js";
-import { ipfsUrl } from "./lib/monacard.js";
+import { thumbUrl } from "./lib/monacard.js";
 import { t } from "./messages.js";
 import { reactive } from "./vendor/vue.esm-browser.prod.js";
 
@@ -20,6 +20,7 @@ export const store = reactive({
     rpc_path: "/api/",
     v2: true,
     ipfs_gateway: null,
+    thumb_base: null,
   },
   /** @type {import("./lib/client.js").RequestRecord[]} */
   requests: [],
@@ -227,17 +228,29 @@ export const Time = {
   template: `<time>{{ formatTime(t) }}</time>`,
 };
 
+/**
+ * A card's thumbnail (/thumb/<cid>.webp, tens of KB). The full image (up to 10 MB) is never
+ * loaded here: pages link to it instead. Until the thumbnail is made, a placeholder.
+ */
 export const CardImage = {
   props: { cid: String, alt: { type: String, default: "" } },
   data: () => ({ failed: false }),
   computed: {
     src() {
-      return ipfsUrl(this.cid, store.config.ipfs_gateway);
+      return thumbUrl(this.cid, store.config.thumb_base);
+    },
+  },
+  watch: {
+    cid() {
+      this.failed = false;
     },
   },
   template: `
-    <img v-if="src && !failed" :src="src" :alt="alt" width="560" height="800" loading="lazy" decoding="async" class="card-img" @error="failed = true">
-    <div v-else class="card-img placeholder" :title="cid"><code>{{ cid?.slice(0, 12) }}…</code></div>`,
+    <img v-if="src && !failed" :src="src" :alt="alt" width="420" height="600" loading="lazy" decoding="async" class="card-img" @error="failed = true">
+    <div v-else class="card-img placeholder" :title="cid">
+      <span class="small">{{ src ? $t("cards.noThumb") : "" }}</span>
+      <code>{{ cid?.slice(0, 12) }}…</code>
+    </div>`,
 };
 
 export function registerComponents(app) {

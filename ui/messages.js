@@ -89,6 +89,7 @@ export const ja = {
     cardOwner: "作者",
     cardTag: "タグ",
     pin: "このノードのピン留め",
+    fullImage: "原寸の画像を開く（最大 10 MB）",
     history: "発行の履歴",
     holders: "保有者",
     extinfo: "拡張情報",
@@ -113,7 +114,9 @@ export const ja = {
     found: "{n} 枚見つかりました",
     latest: "最新の {n} 枚（全 {total} 枚）",
     searchHint: "それより前のカードはキーワード・タグ・作者で検索してください",
-    noImage: "画像の表示は設定されていません（MB_UI_IPFS_GATEWAY）",
+    noImage: "画像の表示は設定されていません（MB_UI_THUMB_BASE）",
+    noThumb: "縮小画像の準備中",
+    tagHint: "タグの候補",
   },
   tx: {
     title: "トランザクションを読む",
@@ -146,9 +149,12 @@ export const ja = {
     send: "送信",
     result: "応答",
     badJson: "params が JSON ではありません",
-    arg: "引数",
-    default: "既定値",
+    argName: "名前",
+    argType: "型",
     required: "必須",
+    default: "既定値",
+    argDesc: "説明",
+    yes: "はい",
   },
 };
 

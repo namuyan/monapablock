@@ -143,12 +143,21 @@ export default {
         </label>
         <div v-if="route" class="muted small">
           <p v-if="route.description">{{ route.description }}</p>
-          <table v-if="route.args && route.args.length">
-            <thead><tr><th>{{ $t("console.arg") }}</th><th></th><th>{{ $t("console.default") }}</th><th></th></tr></thead>
+          <table v-if="route.args && route.args.length" class="args">
+            <thead>
+              <tr>
+                <th>{{ $t("console.argName") }}</th>
+                <th>{{ $t("console.argType") }}</th>
+                <th>{{ $t("console.required") }}</th>
+                <th>{{ $t("console.default") }}</th>
+                <th>{{ $t("console.argDesc") }}</th>
+              </tr>
+            </thead>
             <tbody>
               <tr v-for="a in route.args" :key="a.name">
                 <td class="mono">{{ a.name }}</td>
-                <td>{{ a.required ? $t("console.required") : "" }}</td>
+                <td class="mono">{{ a.type ?? "" }}</td>
+                <td>{{ a.required ? $t("console.yes") : "" }}</td>
                 <td class="mono">{{ a.default ?? "" }}</td>
                 <td>{{ a.description ?? "" }}</td>
               </tr>

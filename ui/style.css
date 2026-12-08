@@ -353,6 +353,8 @@ figure.card p {
 }
 .card-img.placeholder {
   display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
   align-items: center;
   justify-content: center;
   color: var(--muted);

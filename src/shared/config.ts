@@ -102,6 +102,22 @@ export interface Config {
   ipfsRateLimit: number;
   /** Bytes of /ipfs/ content cached per worker (0 disables). */
   ipfsCacheBytes: number;
+  /** `index` makes WebP thumbnails of Monacard images; `serve` returns them at /thumb/<cid>.webp. */
+  thumbs: boolean;
+  /** Where the thumbnails are kept (MB_DATA_DIR/thumbs). */
+  thumbDir: string;
+  /** Thumbnail box width in pixels (height is width × 10 / 7, the Monacard ratio). */
+  thumbWidth: number;
+  /** WebP quality of a thumbnail (lowered step by step while it is over thumbMaxBytes). */
+  thumbQuality: number;
+  /** Size a thumbnail should stay under, in bytes. */
+  thumbMaxBytes: number;
+  /** Let other sites use /thumb/ (CORS, and requests marked Sec-Fetch-Site: cross-site). */
+  thumbCrossSite: boolean;
+  /** Requests per IP per window on /thumb/ (0 disables). Split across workers. */
+  thumbRateLimit: number;
+  /** Bytes of thumbnails cached per worker (0 disables). */
+  thumbCacheBytes: number;
   /** Serve the web UI on /ui/. */
   ui: boolean;
   /**
@@ -109,7 +125,12 @@ export interface Config {
    * proxy) or a gateway such as https://ipfs.example.org/ipfs/. null: the UI shows no images.
    */
   uiIpfsGateway: string | null;
-  /** The Monacard page may page through every card (otherwise: the newest 12, and search results). */
+  /**
+   * Base URL the web UI puts in front of "<cid>.webp" to show a card: "/thumb/" (this service)
+   * or another server holding the same files. null: the UI shows no card images.
+   */
+  uiThumbBase: string | null;
+  /** The Monacard page may page through every card (otherwise: the newest 24, and search results). */
   uiCardsBrowse: boolean;
 }
 
@@ -160,13 +181,13 @@ function list(env: Env, key: string, fallback: readonly string[]): string[] {
     .filter((s) => s !== "");
 }
 
-/** MB_UI_IPFS_GATEWAY: a base ending in "/"; "none" turns images off; default "/ipfs/" with the proxy. */
-function uiGateway(env: Env, ipfsProxy: boolean): string | null {
-  const v = env.MB_UI_IPFS_GATEWAY;
-  if (v === undefined || v === "") return ipfsProxy ? "/ipfs/" : null;
+/** A UI base URL setting: ends in "/"; "none" turns it off; unset gives `fallback`. */
+function uiBase(env: Env, key: string, fallback: string | null): string | null {
+  const v = env[key];
+  if (v === undefined || v === "") return fallback;
   if (v === "none") return null;
   if (!/^(https?:\/\/[^\s"'<>]+|\/[^\s"'<>]*)$/.test(v)) {
-    throw new Error(`MB_UI_IPFS_GATEWAY must be an http(s) URL or a path: ${v}`);
+    throw new Error(`${key} must be an http(s) URL or a path: ${v}`);
   }
   return v.endsWith("/") ? v : `${v}/`;
 }
@@ -180,6 +201,7 @@ export function loadConfig(env: Env = process.env): Config {
   const dataDir = path.resolve(expandHome(str(env, "MB_DATA_DIR", `~/.monapablock/${net}`)));
   const coreUrl = optStr(env, "MB_CORE_URL") ?? `http://127.0.0.1:${DEFAULT_CORE_API_PORT[net]}`;
   const ipfsProxy = bool(env, "MB_IPFS_PROXY", false);
+  const thumbs = bool(env, "MB_THUMBS", true);
 
   return {
     network: net,
@@ -231,8 +253,17 @@ export function loadConfig(env: Env = process.env): Config {
     ipfsProxyMaxBytes: Math.max(1, int(env, "MB_IPFS_PROXY_MAX_MB", 10)) * 1024 * 1024,
     ipfsRateLimit: Math.max(0, int(env, "MB_IPFS_RATE_LIMIT", 120)),
     ipfsCacheBytes: Math.max(0, int(env, "MB_IPFS_CACHE_MB", 64)) * 1024 * 1024,
+    thumbs,
+    thumbDir: path.join(dataDir, "thumbs"),
+    thumbWidth: Math.min(2000, Math.max(70, int(env, "MB_THUMB_WIDTH", 420))),
+    thumbQuality: Math.min(100, Math.max(1, int(env, "MB_THUMB_QUALITY", 80))),
+    thumbMaxBytes: Math.max(10, int(env, "MB_THUMB_MAX_KB", 100)) * 1024,
+    thumbCrossSite: bool(env, "MB_THUMB_CROSS_SITE", true),
+    thumbRateLimit: Math.max(0, int(env, "MB_THUMB_RATE_LIMIT", 600)),
+    thumbCacheBytes: Math.max(0, int(env, "MB_THUMB_CACHE_MB", 32)) * 1024 * 1024,
     ui: bool(env, "MB_UI", true),
-    uiIpfsGateway: uiGateway(env, ipfsProxy),
+    uiIpfsGateway: uiBase(env, "MB_UI_IPFS_GATEWAY", ipfsProxy ? "/ipfs/" : null),
+    uiThumbBase: uiBase(env, "MB_UI_THUMB_BASE", thumbs ? "/thumb/" : null),
     uiCardsBrowse: bool(env, "MB_UI_CARDS_BROWSE", false),
   };
 }
