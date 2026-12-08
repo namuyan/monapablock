@@ -198,8 +198,21 @@ describe("thumbs: scheduler", () => {
     }
   }
 
-  it("uses a worker while syncing and tells it when caught up", async () => {
+  /** monapablock.db with n cards. */
+  function cards(n: number) {
     const db = openDb(":memory:");
+    const ins = db.prepare(
+      "INSERT INTO monacards (event_index, asset, card, cid, block_index) VALUES (?, ?, '{}', ?, 1)",
+    );
+    for (let i = 1; i <= n; i++) {
+      const id = String(i).replace(/\d/g, (d) => "abcdefghij"[Number(d)] ?? "");
+      ins.run(i, `A${i}`, `Qm${id.padStart(44, "z")}`);
+    }
+    return db;
+  }
+
+  it("gives a large backlog to a worker and tells it when caught up", async () => {
+    const db = cards(150);
     const children: FakeChild[] = [];
     const spawn = () => {
       const c = new FakeChild();
@@ -220,9 +233,12 @@ describe("thumbs: scheduler", () => {
     s.tick(true, 12);
     s.tick(true, 12);
     assert.deepEqual(children[0]?.sent, [{ caughtUp: true }]);
+    const tdb = openThumbDb(cfg.thumbDbPath);
+    tdb.prepare("UPDATE thumbs SET status = 'ok', settings = ?").run(`420/${100 * 1024}`);
+    tdb.close();
     children[0]?.emit("exit", 0, null);
     assert.ok(!s.workerRunning);
-    // caught up with nothing to do: no new worker
+    // the worker made them all (the fake did nothing, so mark them made): no new worker
     s.tick(true, 12);
     assert.equal(children.length, 1);
     await s.stop();
@@ -230,8 +246,27 @@ describe("thumbs: scheduler", () => {
     assert.equal(ThumbScheduler.create(db, { ...cfg, ipfsApiUrl: null }, log, spawn), null);
   });
 
+  it("does not start a worker for a small backlog (a restart, new cards)", async () => {
+    const children: FakeChild[] = [];
+    const s = ThumbScheduler.create(
+      cards(3),
+      { thumbs: true, ipfsApiUrl: "http://127.0.0.1:1", thumbDbPath: path.join(tempDir(), "t.db") },
+      log,
+      () => {
+        const c = new FakeChild();
+        children.push(c);
+        return c as unknown as ChildProcess;
+      },
+    );
+    s?.tick(false, 1);
+    s?.tick(false, 2);
+    s?.tick(true, 3);
+    assert.equal(children.length, 0);
+    await s?.stop();
+  });
+
   it("stops the worker", async () => {
-    const db = openDb(":memory:");
+    const db = cards(150);
     const child = new FakeChild();
     const s = ThumbScheduler.create(
       db,

@@ -248,6 +248,17 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
   app.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => done(null, body));
 
   app.addHook("onRequest", rateLimitHook(ctx));
+  // an API and its demo pages: nothing here is for search engines (mainnet included)
+  app.addHook("onSend", async (_req, reply, payload) => {
+    reply.header("X-Robots-Tag", "noindex, nofollow");
+    return payload;
+  });
+  app.get("/robots.txt", async (_req, reply) =>
+    reply
+      .type("text/plain; charset=utf-8")
+      .header("Cache-Control", "public, max-age=86400")
+      .send("User-agent: *\nDisallow: /\n"),
+  );
 
   for (const path of ctx.config.rpcPaths) {
     app.options(path, async (_req, reply) => {

@@ -4,6 +4,7 @@ import AddressPage from "./pages/address.js";
 import AssetPage from "./pages/asset.js";
 import CardsPage from "./pages/cards.js";
 import ConsolePage from "./pages/console.js";
+import DispensersPage from "./pages/dispensers.js";
 import HomePage from "./pages/home.js";
 import MarketPage from "./pages/market.js";
 import MarketsPage from "./pages/markets.js";
@@ -25,6 +26,7 @@ const ROUTES = [
   { re: /^\/asset\/([^/]+)$/, page: AssetPage, props: (m) => ({ asset: m[1] }) },
   { re: /^\/address\/([^/]+)$/, page: AddressPage, props: (m) => ({ address: m[1] }) },
   { re: /^\/cards$/, page: CardsPage, props: (_m, q) => ({ query: q }) },
+  { re: /^\/dispensers$/, page: DispensersPage, props: (_m, q) => ({ query: q }) },
   { re: /^\/tx(?:\/([^/]+))?$/, page: TxPage, props: (m) => ({ input: m[1] ?? "" }) },
   { re: /^\/console$/, page: ConsolePage, props: () => ({}) },
 ];
@@ -80,6 +82,7 @@ const App = {
     <nav>
       <a href="#/markets" :class="{ on: active('/market') }">{{ $t("nav.markets") }}</a>
       <a href="#/cards" :class="{ on: active('/cards') }">{{ $t("nav.cards") }}</a>
+      <a href="#/dispensers" :class="{ on: active('/dispensers') }">{{ $t("nav.dispensers") }}</a>
       <a href="#/tx" :class="{ on: active('/tx') }">{{ $t("nav.tx") }}</a>
       <a href="#/console" :class="{ on: active('/console') }">{{ $t("nav.console") }}</a>
     </nav>

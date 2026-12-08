@@ -119,3 +119,37 @@ describe("ui serving", () => {
     assert.equal((await t.app.inject({ method: "GET", url: "/ui/" })).statusCode, 404);
   });
 });
+
+describe("features and robots", () => {
+  it("lists what is on, with CORS and limits, in /ui/config.json", async () => {
+    const t = testApi([coreRoot()], { MB_IPFS_PROXY: "true", MB_RATE_LIMIT: "30" });
+    const res = await t.app.inject({ method: "GET", url: "/ui/config.json" });
+    const f = JSON.parse(res.body).features as {
+      window_s: number;
+      list: { id: string; enabled: boolean; cors: string | null; rate_limit: number | null }[];
+    };
+    const by = Object.fromEntries(f.list.map((x) => [x.id, x]));
+    assert.equal(by.rpc?.enabled, true);
+    assert.equal(by.rpc?.cors, "*");
+    assert.equal(by.v1?.enabled, false);
+    assert.equal(by.v2?.rate_limit, 30);
+    assert.equal(by.esplora?.cors, null);
+    assert.equal(by.ipfs?.enabled, true);
+    assert.equal(by.ipfs?.cors, null);
+    assert.equal(by.thumb?.cors, "*");
+    assert.equal(f.window_s, 30);
+  });
+
+  it("keeps search engines out", async () => {
+    const t = testApi([coreRoot()]);
+    const r = await t.app.inject({ method: "GET", url: "/robots.txt" });
+    assert.equal(r.statusCode, 200);
+    assert.equal(r.body, "User-agent: *\nDisallow: /\n");
+    for (const url of ["/robots.txt", "/ui/", "/api/", "/nowhere"]) {
+      const res = await t.app.inject({ method: "GET", url });
+      assert.equal(res.headers["x-robots-tag"], "noindex, nofollow", url);
+    }
+    const html = await t.app.inject({ method: "GET", url: "/ui/" });
+    assert.match(html.body, /<meta name="robots" content="noindex, nofollow">/);
+  });
+});

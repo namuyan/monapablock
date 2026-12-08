@@ -253,7 +253,21 @@ export const CardImage = {
     </div>`,
 };
 
+/** Text with its https:// URLs as links (to other sites, in a new tab). No v-html. */
+export const LinkText = {
+  props: { text: String },
+  computed: {
+    parts() {
+      return (this.text ?? "")
+        .split(/(https:\/\/[^\s、。）」]+)/)
+        .map((s, i) => ({ s, link: i % 2 === 1 }));
+    },
+  },
+  template: `<span><template v-for="(p, i) in parts" :key="i"><a v-if="p.link" :href="p.s" target="_blank" rel="noopener noreferrer">{{ p.s }}</a><template v-else>{{ p.s }}</template></template></span>`,
+};
+
 export function registerComponents(app) {
+  app.component("link-text", LinkText);
   app.component("load-state", LoadState);
   app.component("json-view", JsonView);
   app.component("copy-button", CopyButton);

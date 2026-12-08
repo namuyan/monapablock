@@ -49,6 +49,7 @@ export default {
         </tbody>
       </table>
     </load-state>
+    <p class="muted small"><link-text :text="$t('markets.moreInfo')" /></p>
   </section>
   <request-log :since="since" />`,
 };

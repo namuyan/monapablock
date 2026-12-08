@@ -109,7 +109,7 @@ export default {
         </li>
       </ul>
       <button v-if="canMore" type="button" @click="more">{{ $t("state.more") }}</button>
-      <p v-else-if="!searching && data.cards.length < data.total" class="muted small">{{ $t("cards.searchHint") }}</p>
+      <p v-else-if="!searching && data.cards.length < data.total" class="muted small"><link-text :text="$t('cards.searchHint')" /></p>
     </load-state>
   </section>
   <request-log :since="since" />`,

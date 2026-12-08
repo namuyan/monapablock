@@ -6,11 +6,12 @@ import { openThumbDb, type ThumbDb, ThumbMaker } from "./thumbs.ts";
 
 /**
  * Decides who makes thumbnails (src/indexer/thumbs.ts), called by the indexer after each step:
- *   - while syncing: a child process (`thumbs-worker`) makes them one at a time, so encoding
- *     does not slow the indexer;
- *   - once caught up: the worker is told so, finishes the backlog and exits; after that new
- *     cards are made in the indexer's idle time, one per poll. A large backlog then (e.g. after
- *     the size settings changed) starts the worker again.
+ *   - a large backlog (more than WORKER_BACKLOG due: the first sync, a reindex, new size
+ *     settings) goes to a child process (`thumbs-worker`) that makes them one at a time, so
+ *     encoding does not slow the indexer. Once the indexer has caught up, the worker is told so,
+ *     finishes the backlog and exits;
+ *   - otherwise (a normal restart, new cards as blocks arrive) the indexer makes them itself in
+ *     its idle time once caught up, one per poll. No worker is started for those.
  */
 
 export type ThumbConfig = Pick<
@@ -20,8 +21,8 @@ export type ThumbConfig = Pick<
 
 /** Queue new cards and recount at least this often when caught up (also on every new block). */
 const QUEUE_MS = 5 * 60 * 1000;
-/** More due than this when caught up: leave it to the worker. */
-const WORKER_BACKLOG = 20;
+/** More due than this: leave it to the worker (fewer are made by the indexer when idle). */
+const WORKER_BACKLOG = 100;
 const RESPAWN_MIN_MS = 60_000;
 const RESPAWN_MAX_MS = 60 * 60 * 1000;
 const STOP_TIMEOUT_MS = 15_000;
@@ -86,27 +87,32 @@ export class ThumbScheduler {
       }
       return;
     }
-    if (!caughtUp) {
-      this.startWorker(false);
-      return;
-    }
     if (this.idle !== null) return;
     const maker = this.getMaker();
     if (maker === null) return;
-    if (tip !== this.queuedTip || Date.now() - this.queuedAt >= QUEUE_MS) {
+    // queue and recount: on start, every 5 minutes, and on each new block once caught up
+    // (while syncing the tip moves every step, and a count per step would be wasted)
+    const now = Date.now();
+    if (
+      this.queuedTip === undefined ||
+      now - this.queuedAt >= QUEUE_MS ||
+      (caughtUp && tip !== this.queuedTip)
+    ) {
       const first = this.queuedTip === undefined;
       const added = maker.queue();
       this.queuedTip = tip;
-      this.queuedAt = Date.now();
+      this.queuedAt = now;
       const counts = maker.counts();
       this.backlog = counts.due;
       if (first || added > 0) this.log.info({ ...counts, added }, "thumbnails");
     }
+    // only a large backlog (a first sync, a reindex, new size settings) gets the worker
     if (this.backlog > WORKER_BACKLOG && this.spawn !== undefined) {
-      this.startWorker(true);
+      this.startWorker(caughtUp);
       return;
     }
-    if (this.backlog <= 0) return;
+    // otherwise the indexer makes them itself, in its idle time once caught up
+    if (!caughtUp || this.backlog <= 0) return;
     this.idle = maker
       .makeNext()
       .then((r) => {
@@ -162,7 +168,7 @@ export class ThumbScheduler {
   }
 
   private startWorker(caughtUp: boolean): void {
-    if (this.spawn === undefined || this.idle !== null) return;
+    if (this.spawn === undefined) return;
     if (Date.now() - this.spawnAt < this.respawnMs) return;
     this.spawnAt = Date.now();
     let w: ChildProcess;
