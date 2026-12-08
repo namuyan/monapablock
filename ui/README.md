@@ -54,7 +54,7 @@ if (card) console.log(thumbUrl(card.cid, "https://monapablock.example.org/thumb/
 
 - `MB_UI`（既定 `true`）: `/ui/` を配る
 - `MB_UI_CARDS_BROWSE`（既定 `false`）: モナカード一覧で最新 24 枚より前もページ送りする（既定では検索したときだけ表示）
-- `MB_UI_THUMB_BASE`: カード画像（縮小版）の URL の先頭（`MB_THUMBS=true` のときの既定 `/thumb/`）。`none` で画像を出さない。画面に出す画像はこれだけ（原寸は最大 10 MB と重いため）
+- `MB_THUMBS`（既定 `true`）: カード画像は monapablock の `/thumb/`（縮小版）だけを使う（原寸は最大 10 MB と重いため）。`false` で画像を出さない
 - `MB_UI_IPFS_GATEWAY`: 資産の画面の「原寸の画像を開く」の URL の先頭。`/ipfs/`（monapablock の proxy、`MB_IPFS_PROXY=true` のときの既定）か外部のゲートウェイ。`none` でリンクを出さない
 
 ページには Content-Security-Policy を付けています。Vue がテンプレートを実行時に組み立てるため

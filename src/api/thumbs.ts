@@ -1,14 +1,14 @@
-import { readFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import type { FastifyReply, FastifyRequest } from "fastify";
-import { thumbPath } from "../indexer/thumbs.ts";
+import { openThumbDb, type ThumbDb } from "../indexer/thumbs.ts";
 import { isCid } from "../shared/monacard.ts";
 import type { ApiContext } from "./context.ts";
 import type { IpfsContent } from "./ipfs-proxy.ts";
 
 /**
  * GET /thumb/<cid>.webp: the WebP thumbnail of a Monacard image, made by `index`
- * (src/indexer/thumbs.ts) into MB_DATA_DIR/thumbs. Only files are read (no IPFS node here),
- * so this is cheap; by default other sites may use it too (CORS *). 404 until it is made.
+ * (src/indexer/thumbs.ts) into MB_DATA_DIR/thumbs.db. Only that database is read (no IPFS node
+ * here), so this is cheap; by default other sites may use it too (CORS *). 404 until it is made.
  */
 
 const PATH_RE = /^\/thumb\/([A-Za-z0-9]+)\.webp(?:\?.*)?$/;
@@ -21,13 +21,26 @@ function plain(reply: FastifyReply, status: number, text: string) {
   return reply.code(status).type("text/plain; charset=utf-8").send(text);
 }
 
-async function load(ctx: ApiContext, cid: string): Promise<IpfsContent> {
-  try {
-    return { type: "image/webp", body: await readFile(thumbPath(ctx.config.thumbDir, cid)) };
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new NotMade();
-    throw e;
+const readers = new WeakMap<ApiContext, ThumbDb>();
+
+/** This worker's read-only connection to thumbs.db (opened once it exists). */
+function reader(ctx: ApiContext): ThumbDb | null {
+  let db = readers.get(ctx);
+  if (db === undefined) {
+    if (!existsSync(ctx.config.thumbDbPath)) return null;
+    db = openThumbDb(ctx.config.thumbDbPath, { readonly: true });
+    readers.set(ctx, db);
   }
+  return db;
+}
+
+async function load(ctx: ApiContext, cid: string): Promise<IpfsContent> {
+  const db = reader(ctx);
+  const row = db?.prepare("SELECT body FROM thumb_bodies WHERE cid = ?").get(cid) as
+    | { body: Buffer }
+    | undefined;
+  if (row === undefined) throw new NotMade();
+  return { type: "image/webp", body: row.body };
 }
 
 export async function thumbHandler(ctx: ApiContext, req: FastifyRequest, reply: FastifyReply) {

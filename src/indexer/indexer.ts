@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type CoreBlock, type CoreClient, CoreError } from "../core-client/client.ts";
 import type { Config } from "../shared/config.ts";
@@ -9,7 +10,7 @@ import { type Db, getMeta, getStoredBlock, lastBlock, rollbackTo, setMeta } from
 import { fetchExtInfo } from "./extinfo-fetch.ts";
 import { PIN_INTERVAL_MS, pinIpfs } from "./ipfs-pin.ts";
 import { compileMarketCaps } from "./marketcap.ts";
-import { makeThumbs, THUMB_INTERVAL_MS } from "./thumbs.ts";
+import { ThumbScheduler } from "./thumb-scheduler.ts";
 
 export type IndexerConfig = Pick<
   Config,
@@ -23,9 +24,8 @@ export type IndexerConfig = Pick<
       | "ipfsApiUrl"
       | "ipfsPin"
       | "thumbs"
-      | "thumbDir"
+      | "thumbDbPath"
       | "thumbWidth"
-      | "thumbQuality"
       | "thumbMaxBytes"
     >
   >;
@@ -59,15 +59,21 @@ export class Indexer {
   private extInfoRun: Promise<void> | null = null;
   private pinAt = 0;
   private pinRun: Promise<void> | null = null;
-  private thumbAt = 0;
-  private thumbPasses = 0;
-  private thumbRun: Promise<void> | null = null;
+  private readonly spawnThumbWorker: (() => ChildProcess) | undefined;
 
-  constructor(db: Db, core: CoreClient, log: Logger, cfg: IndexerConfig) {
+  /** `spawnThumbWorker` starts `thumbs-worker` (src/cli.ts); without it the indexer makes them. */
+  constructor(
+    db: Db,
+    core: CoreClient,
+    log: Logger,
+    cfg: IndexerConfig,
+    options: { spawnThumbWorker?: () => ChildProcess } = {},
+  ) {
     this.db = db;
     this.core = core;
     this.log = log;
     this.cfg = cfg;
+    this.spawnThumbWorker = options.spawnThumbWorker;
   }
 
   /** Check the network, seed the native assets, verify the stored tip against core. */
@@ -258,35 +264,16 @@ export class Indexer {
       });
   }
 
-  /** Start the 5-minute thumbnail pass in the background (not awaited). */
-  private startThumbs(): void {
-    const { ipfsApiUrl: apiUrl, thumbDir: dir } = this.cfg;
-    if (this.cfg.thumbs !== true || !apiUrl || !dir || this.thumbRun !== null) return;
-    if (Date.now() - this.thumbAt < THUMB_INTERVAL_MS) return;
-    this.thumbAt = Date.now();
-    const size = {
-      width: this.cfg.thumbWidth ?? 420,
-      quality: this.cfg.thumbQuality ?? 80,
-      maxBytes: this.cfg.thumbMaxBytes ?? 100 * 1024,
-    };
-    const first = this.thumbPasses++ === 0;
-    this.thumbRun = makeThumbs(this.db, { apiUrl, dir, ...size }, this.log)
-      .then((r) => {
-        // the first pass after start always reports, later ones when something happened
-        if (first || r.made > 0 || r.invalid > 0 || r.failed > 0) this.log.info(r, "thumbnails");
-      })
-      .catch((e: unknown) => {
-        this.log.warn({ err: (e as Error).message }, "thumbnail pass failed");
-      })
-      .finally(() => {
-        this.thumbRun = null;
-      });
+  async run(signal: AbortSignal): Promise<void> {
+    const thumbs = ThumbScheduler.create(this.db, this.cfg, this.log, this.spawnThumbWorker);
+    try {
+      await this.loop(signal, thumbs);
+    } finally {
+      await thumbs?.stop();
+    }
   }
 
-  async run(signal: AbortSignal): Promise<void> {
-    if (this.cfg.thumbs === true && !this.cfg.ipfsApiUrl) {
-      this.log.info("thumbnails are not made: MB_IPFS_API_URL is not set");
-    }
+  private async loop(signal: AbortSignal, thumbs: ThumbScheduler | null): Promise<void> {
     let backoff = 1000;
     // core may still be starting: retry transient errors here too
     for (;;) {
@@ -311,6 +298,7 @@ export class Indexer {
       try {
         const r = await this.step();
         backoff = 1000;
+        thumbs?.tick(r === "caught_up", lastBlock(this.db)?.block_index ?? null);
         if (r === "indexed") {
           indexed++;
           if (Date.now() - since >= 10_000) {
@@ -330,7 +318,6 @@ export class Indexer {
           await this.compileMarketCaps();
           this.startExtInfoFetch();
           this.startIpfsPin();
-          this.startThumbs();
           await sleep(this.cfg.pollIntervalMs, undefined, { signal }).catch(() => {});
         }
       } catch (e) {

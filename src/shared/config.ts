@@ -104,13 +104,11 @@ export interface Config {
   ipfsCacheBytes: number;
   /** `index` makes WebP thumbnails of Monacard images; `serve` returns them at /thumb/<cid>.webp. */
   thumbs: boolean;
-  /** Where the thumbnails are kept (MB_DATA_DIR/thumbs). */
-  thumbDir: string;
+  /** The thumbnail database (MB_DATA_DIR/thumbs.db). */
+  thumbDbPath: string;
   /** Thumbnail box width in pixels (height is width × 10 / 7, the Monacard ratio). */
   thumbWidth: number;
-  /** WebP quality of a thumbnail (lowered step by step while it is over thumbMaxBytes). */
-  thumbQuality: number;
-  /** Size a thumbnail should stay under, in bytes. */
+  /** Size a thumbnail should stay under, in bytes (the WebP quality is lowered until it does). */
   thumbMaxBytes: number;
   /** Let other sites use /thumb/ (CORS, and requests marked Sec-Fetch-Site: cross-site). */
   thumbCrossSite: boolean;
@@ -125,11 +123,6 @@ export interface Config {
    * proxy) or a gateway such as https://ipfs.example.org/ipfs/. null: the UI shows no images.
    */
   uiIpfsGateway: string | null;
-  /**
-   * Base URL the web UI puts in front of "<cid>.webp" to show a card: "/thumb/" (this service)
-   * or another server holding the same files. null: the UI shows no card images.
-   */
-  uiThumbBase: string | null;
   /** The Monacard page may page through every card (otherwise: the newest 24, and search results). */
   uiCardsBrowse: boolean;
 }
@@ -254,16 +247,14 @@ export function loadConfig(env: Env = process.env): Config {
     ipfsRateLimit: Math.max(0, int(env, "MB_IPFS_RATE_LIMIT", 120)),
     ipfsCacheBytes: Math.max(0, int(env, "MB_IPFS_CACHE_MB", 64)) * 1024 * 1024,
     thumbs,
-    thumbDir: path.join(dataDir, "thumbs"),
+    thumbDbPath: path.join(dataDir, "thumbs.db"),
     thumbWidth: Math.min(2000, Math.max(70, int(env, "MB_THUMB_WIDTH", 420))),
-    thumbQuality: Math.min(100, Math.max(1, int(env, "MB_THUMB_QUALITY", 80))),
     thumbMaxBytes: Math.max(10, int(env, "MB_THUMB_MAX_KB", 100)) * 1024,
     thumbCrossSite: bool(env, "MB_THUMB_CROSS_SITE", true),
     thumbRateLimit: Math.max(0, int(env, "MB_THUMB_RATE_LIMIT", 600)),
     thumbCacheBytes: Math.max(0, int(env, "MB_THUMB_CACHE_MB", 32)) * 1024 * 1024,
     ui: bool(env, "MB_UI", true),
     uiIpfsGateway: uiBase(env, "MB_UI_IPFS_GATEWAY", ipfsProxy ? "/ipfs/" : null),
-    uiThumbBase: uiBase(env, "MB_UI_THUMB_BASE", thumbs ? "/thumb/" : null),
     uiCardsBrowse: bool(env, "MB_UI_CARDS_BROWSE", false),
   };
 }

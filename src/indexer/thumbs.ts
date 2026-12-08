@@ -1,55 +1,59 @@
-import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import Database from "better-sqlite3";
 import type { Logger } from "../shared/log.ts";
 import { isCid } from "../shared/monacard.ts";
-import { type Db, getMeta, setMeta } from "./db.ts";
+import type { Db } from "./db.ts";
 
 /**
  * Thumbnails of Monacard images. A card image is a PNG, JPEG or GIF of up to 10 MB
- * (560×800 to 1260×1800); a page of 24 cards would be hundreds of MB. `index` reads each card
- * image from the IPFS node once (kubo's cat, offline: only what the node holds) and writes a
- * small WebP to <thumbDir>/<cid>.webp; `serve` returns it at /thumb/<cid>.webp
- * (src/api/thumbs.ts). State is in ipfs_thumbs (not rolled back: a CID's content never changes).
+ * (560×800 to 1260×1800); a page of 24 cards would be hundreds of MB. Each card image is read
+ * once from the IPFS node (kubo's cat, offline: only what the node holds) and kept as a small
+ * WebP in MB_DATA_DIR/thumbs.db; `serve` returns it at /thumb/<cid>.webp (src/api/thumbs.ts).
  *
- * A CID the node does not hold yet is retried later (5 minutes doubling, up to a day); content
- * that is not a readable image is marked invalid and never retried. A deleted file is made
- * again on the next run, and every thumbnail is made again when the size settings change.
+ * thumbs.db is separate from monapablock.db: it is not rolled back (a CID's content never
+ * changes), survives a reindex, and can be deleted to make everything again. Pages are 8 KB
+ * (the thumbnails are 15–100 KB; SQLite reads BLOBs under ~100 KB faster than files).
+ *
+ * Who makes them (src/indexer/indexer.ts): while `index` is syncing, a child process
+ * (`thumbs-worker`) works through the backlog one image at a time; once `index` has caught up,
+ * the worker finishes the backlog and exits, and new cards are made in the indexer's idle time,
+ * one per poll. A CID the node does not hold yet is retried later (5 minutes doubling, up to a
+ * day); content that is not a readable image is marked invalid and never retried. When the size
+ * settings change, every thumbnail is made again.
  */
 
-export const THUMB_INTERVAL_MS = 5 * 60 * 1000;
 const RETRY_BASE_S = 5 * 60;
 const RETRY_MAX_S = 24 * 60 * 60;
 const CAT_TIMEOUT_MS = 60_000;
 /** Card images are under 10 MB; read a little more than that at most. */
 const MAX_INPUT_BYTES = 20 * 1024 * 1024;
-/** Thumbnails made per run (the rest wait for the next run). */
-const THUMB_BATCH = 500;
-/** Encoding is CPU work in libvips' threads: keep it from crowding out the indexer. */
-const THUMB_CONCURRENCY = 2;
-/** Qualities tried after the configured one while the thumbnail is too large. */
-const FALLBACK_QUALITIES = [65, 50, 35];
+/** WebP qualities tried in order until the thumbnail is under the size cap. */
+const QUALITIES = [80, 70, 60, 50, 40, 30];
+const SCHEMA = 1;
 
 export interface ThumbSize {
   /** Box width; the height is width × 10 / 7 (the Monacard ratio). */
   width: number;
-  quality: number;
   maxBytes: number;
 }
 
 export interface ThumbOptions extends ThumbSize {
   apiUrl: string;
-  dir: string;
   fetch?: typeof fetch;
   now?: () => number;
 }
 
-export interface ThumbResult {
-  /** Thumbnails that exist. */
+export type MakeResult = "made" | "invalid" | "failed" | "none";
+
+export interface ThumbCounts {
   ok: number;
-  made: number;
+  /** pending and due now, or made with other size settings */
+  due: number;
+  /** pending, waiting to be retried */
+  waiting: number;
   invalid: number;
-  failed: number;
-  left: number;
 }
 
 export interface Encoded {
@@ -64,9 +68,15 @@ export class InvalidImageError extends Error {}
 
 type SharpFn = typeof import("sharp").default;
 let sharpPromise: Promise<SharpFn> | null = null;
-/** sharp is loaded only by `index` (and only when thumbnails are on). */
+/** sharp is loaded only where thumbnails are made. */
 function loadSharp(): Promise<SharpFn> {
-  sharpPromise ??= import("sharp").then((m) => m.default);
+  if (sharpPromise === null) {
+    const p = import("sharp").then((m) => m.default);
+    p.catch(() => {
+      if (sharpPromise === p) sharpPromise = null;
+    });
+    sharpPromise = p;
+  }
   return sharpPromise;
 }
 
@@ -88,10 +98,9 @@ export async function encodeThumb(input: Buffer, size: ThumbSize): Promise<Encod
   } catch (e) {
     throw new InvalidImageError((e as Error).message);
   }
-  const qualities = [size.quality, ...FALLBACK_QUALITIES.filter((q) => q < size.quality)];
   let out: { data: Buffer; info: { width: number; height: number } } | null = null;
-  let used = size.quality;
-  for (const q of qualities) {
+  let used = 0;
+  for (const q of QUALITIES) {
     try {
       out = await base
         .clone()
@@ -107,153 +116,225 @@ export async function encodeThumb(input: Buffer, size: ThumbSize): Promise<Encod
   return { body: out.data, width: out.info.width, height: out.info.height, quality: used };
 }
 
-/** Path of a CID's thumbnail (the CID is checked: it becomes a file name). */
-export function thumbPath(dir: string, cid: string): string {
-  if (!isCid(cid)) throw new Error(`not a CID: ${cid}`);
-  return path.join(dir, `${cid}.webp`);
-}
+export type ThumbDb = Database.Database;
 
-async function cat(opts: ThumbOptions, cid: string): Promise<Buffer> {
-  const q = new URLSearchParams({ arg: cid, offline: "true", length: String(MAX_INPUT_BYTES + 1) });
-  const f = opts.fetch ?? fetch;
-  const res = await f(`${opts.apiUrl.replace(/\/+$/, "")}/api/v0/cat?${q}`, {
-    method: "POST",
-    signal: AbortSignal.timeout(CAT_TIMEOUT_MS),
-  });
-  if (!res.ok) {
-    const text = (await res.text()).slice(0, 300);
-    let message = text;
-    try {
-      message = String((JSON.parse(text) as { Message?: unknown }).Message ?? text);
-    } catch {
-      // not JSON
-    }
-    if (/is a directory/i.test(message)) throw new InvalidImageError("a directory, not a file");
-    throw new Error(`cat returned ${res.status}: ${message}`);
-  }
-  const body = Buffer.from(await res.arrayBuffer());
-  if (body.length > MAX_INPUT_BYTES) {
-    throw new InvalidImageError(`larger than ${MAX_INPUT_BYTES} bytes`);
-  }
-  return body;
-}
-
-async function exists(p: string): Promise<boolean> {
-  try {
-    return (await stat(p)).isFile();
-  } catch {
-    return false;
-  }
-}
-
-/** One pass: queue new card CIDs, re-queue deleted files, make what is due. */
-export async function makeThumbs(db: Db, opts: ThumbOptions, log?: Logger): Promise<ThumbResult> {
-  const now = () => Math.floor((opts.now ?? Date.now)() / 1000);
-  // a missing sharp (e.g. `npm ci` not run after an update) must not count as a failure of every
-  // image: stop the pass with an error the indexer logs
-  try {
-    await loadSharp();
-  } catch (e) {
-    sharpPromise = null;
-    throw new Error(`cannot load sharp (run \`npm ci\`): ${(e as Error).message}`);
-  }
-  await mkdir(opts.dir, { recursive: true });
-
-  const cids = (
-    db.prepare("SELECT DISTINCT cid FROM monacards WHERE cid IS NOT NULL").all() as {
-      cid: string;
-    }[]
-  )
-    .map((r) => r.cid)
-    .filter(isCid);
-  const insert = db.prepare(
-    "INSERT OR IGNORE INTO ipfs_thumbs (cid, status, updated_at) VALUES (?, 'pending', ?)",
-  );
-  db.transaction(() => {
-    const t = now();
-    for (const cid of cids) insert.run(cid, t);
-  })();
-
-  const settings = `${opts.width}/${opts.quality}/${opts.maxBytes}`;
-  if (getMeta(db, "thumb_settings") !== settings) {
-    db.transaction(() => {
-      db.prepare(
-        "UPDATE ipfs_thumbs SET status = 'pending', tries = 0, next_try_at = 0 WHERE status = 'ok'",
-      ).run();
-      setMeta(db, "thumb_settings", settings);
-    })();
-  }
-
-  const ok = db.prepare("SELECT cid FROM ipfs_thumbs WHERE status = 'ok'").all() as {
-    cid: string;
-  }[];
-  const gone: string[] = [];
-  for (const r of ok) if (!(await exists(thumbPath(opts.dir, r.cid)))) gone.push(r.cid);
-  if (gone.length > 0) {
-    const reset = db.prepare(
-      "UPDATE ipfs_thumbs SET status = 'pending', tries = 0, next_try_at = 0, updated_at = ? WHERE cid = ?",
+/** Open (and create) thumbs.db. Readonly needs the file to exist. */
+export function openThumbDb(file: string, options: { readonly?: boolean } = {}): ThumbDb {
+  const readonly = options.readonly ?? false;
+  if (file !== ":memory:" && !readonly) mkdirSync(path.dirname(file), { recursive: true });
+  const db = new Database(file, { readonly, fileMustExist: readonly });
+  db.pragma("busy_timeout = 5000");
+  if (readonly) return db;
+  // the page size only applies before the first table
+  db.pragma("page_size = 8192");
+  db.pragma("journal_mode = WAL");
+  db.pragma("synchronous = NORMAL");
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS thumbs (
+      cid TEXT PRIMARY KEY,
+      status TEXT NOT NULL,            -- pending, ok, invalid
+      tries INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      settings TEXT,                   -- "<width>/<max bytes>" of the stored thumbnail
+      width INTEGER,
+      height INTEGER,
+      bytes INTEGER,
+      next_try_at INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
     );
-    db.transaction(() => {
-      for (const cid of gone) reset.run(now(), cid);
-    })();
+    CREATE INDEX IF NOT EXISTS thumbs_status ON thumbs (status, next_try_at);
+    CREATE TABLE IF NOT EXISTS thumb_bodies (
+      cid TEXT PRIMARY KEY,
+      body BLOB NOT NULL
+    ) WITHOUT ROWID;
+  `);
+  db.pragma(`user_version = ${SCHEMA}`);
+  return db;
+}
+
+/** Makes thumbnails of the cards in monapablock.db into thumbs.db. */
+export class ThumbMaker {
+  private readonly main: Db;
+  private readonly tdb: ThumbDb;
+  private readonly opts: ThumbOptions;
+  private readonly settings: string;
+  private readonly now: () => number;
+
+  constructor(main: Db, tdb: ThumbDb, opts: ThumbOptions) {
+    this.main = main;
+    this.tdb = tdb;
+    this.opts = opts;
+    this.settings = `${opts.width}/${opts.maxBytes}`;
+    this.now = () => Math.floor((opts.now ?? Date.now)() / 1000);
   }
 
-  const due = db
-    .prepare(
-      `SELECT cid, tries FROM ipfs_thumbs WHERE status = 'pending' AND next_try_at <= ?
-       ORDER BY tries, next_try_at, cid LIMIT ?`,
-    )
-    .all(now(), THUMB_BATCH) as { cid: string; tries: number }[];
-  if (due.length > 0) log?.info({ cards: cids.length, due: due.length }, "making thumbnails");
-
-  const setOk = db.prepare(
-    `UPDATE ipfs_thumbs SET status = 'ok', tries = 0, last_error = NULL, bytes = ?, width = ?,
-       height = ?, next_try_at = 0, updated_at = ? WHERE cid = ?`,
-  );
-  const setInvalid = db.prepare(
-    "UPDATE ipfs_thumbs SET status = 'invalid', tries = tries + 1, last_error = ?, updated_at = ? WHERE cid = ?",
-  );
-  const setRetry = db.prepare(
-    "UPDATE ipfs_thumbs SET tries = ?, last_error = ?, next_try_at = ?, updated_at = ? WHERE cid = ?",
-  );
-  let made = 0;
-  let invalid = 0;
-  let failed = 0;
-  let next = 0;
-  const worker = async () => {
-    for (;;) {
-      const row = due[next++];
-      if (row === undefined) return;
-      const file = thumbPath(opts.dir, row.cid);
-      try {
-        const e = await encodeThumb(await cat(opts, row.cid), opts);
-        const tmp = `${file}.${process.pid}.tmp`;
-        await writeFile(tmp, e.body);
-        await rename(tmp, file);
-        setOk.run(e.body.length, e.width, e.height, now(), row.cid);
-        made++;
-      } catch (err) {
-        const message = (err as Error).message.slice(0, 300);
-        if (err instanceof InvalidImageError) {
-          setInvalid.run(message, now(), row.cid);
-          invalid++;
-        } else {
-          const tries = row.tries + 1;
-          const delay = Math.min(RETRY_BASE_S * 2 ** (tries - 1), RETRY_MAX_S);
-          setRetry.run(tries, message, now() + delay, now(), row.cid);
-          failed++;
-        }
-        await rm(`${file}.${process.pid}.tmp`, { force: true });
-        log?.debug({ cid: row.cid, err: message }, "thumbnail not made");
-      }
+  /** Fails early when sharp is missing (e.g. `npm ci` not run after an update). */
+  async check(): Promise<void> {
+    try {
+      await loadSharp();
+    } catch (e) {
+      throw new Error(`cannot load sharp (run \`npm ci\`): ${(e as Error).message}`);
     }
-  };
-  await Promise.all(Array.from({ length: THUMB_CONCURRENCY }, worker));
-  const count = (status: string) =>
-    (
-      db.prepare("SELECT COUNT(*) AS n FROM ipfs_thumbs WHERE status = ?").get(status) as {
-        n: number;
+  }
+
+  /** Add card CIDs not seen yet; returns how many were added. */
+  queue(): number {
+    const cids = (
+      this.main.prepare("SELECT DISTINCT cid FROM monacards WHERE cid IS NOT NULL").all() as {
+        cid: string;
+      }[]
+    )
+      .map((r) => r.cid)
+      .filter(isCid);
+    const insert = this.tdb.prepare(
+      "INSERT OR IGNORE INTO thumbs (cid, status, updated_at) VALUES (?, 'pending', ?)",
+    );
+    let added = 0;
+    this.tdb.transaction(() => {
+      const t = this.now();
+      for (const cid of cids) added += insert.run(cid, t).changes;
+    })();
+    return added;
+  }
+
+  counts(): ThumbCounts {
+    const t = this.now();
+    const r = this.tdb
+      .prepare(
+        `SELECT
+           SUM(status = 'ok') AS ok,
+           SUM((status = 'pending' AND next_try_at <= ?) OR (status = 'ok' AND settings IS NOT ?)) AS due,
+           SUM(status = 'pending' AND next_try_at > ?) AS waiting,
+           SUM(status = 'invalid') AS invalid
+         FROM thumbs`,
+      )
+      .get(t, this.settings, t) as Record<keyof ThumbCounts, number | null>;
+    return { ok: r.ok ?? 0, due: r.due ?? 0, waiting: r.waiting ?? 0, invalid: r.invalid ?? 0 };
+  }
+
+  /** Make the next due thumbnail (new ones first, then ones with old settings). */
+  async makeNext(): Promise<MakeResult> {
+    const row = this.tdb
+      .prepare(
+        `SELECT cid, tries FROM thumbs
+         WHERE (status = 'pending' AND next_try_at <= ?) OR (status = 'ok' AND settings IS NOT ?)
+         ORDER BY status = 'ok', tries, next_try_at, cid LIMIT 1`,
+      )
+      .get(this.now(), this.settings) as { cid: string; tries: number } | undefined;
+    if (row === undefined) return "none";
+    try {
+      const e = await encodeThumb(await this.cat(row.cid), this.opts);
+      this.tdb.transaction(() => {
+        this.tdb
+          .prepare("INSERT OR REPLACE INTO thumb_bodies (cid, body) VALUES (?, ?)")
+          .run(row.cid, e.body);
+        this.tdb
+          .prepare(
+            `UPDATE thumbs SET status = 'ok', tries = 0, last_error = NULL, settings = ?, width = ?,
+               height = ?, bytes = ?, next_try_at = 0, updated_at = ? WHERE cid = ?`,
+          )
+          .run(this.settings, e.width, e.height, e.body.length, this.now(), row.cid);
+      })();
+      return "made";
+    } catch (err) {
+      const message = (err as Error).message.slice(0, 300);
+      if (err instanceof InvalidImageError) {
+        this.tdb.transaction(() => {
+          this.tdb.prepare("DELETE FROM thumb_bodies WHERE cid = ?").run(row.cid);
+          this.tdb
+            .prepare(
+              `UPDATE thumbs SET status = 'invalid', tries = tries + 1, last_error = ?,
+                 updated_at = ? WHERE cid = ?`,
+            )
+            .run(message, this.now(), row.cid);
+        })();
+        return "invalid";
       }
-    ).n;
-  return { ok: count("ok"), made, invalid, failed, left: count("pending") };
+      // tried again later; an old thumbnail (other settings) stays served meanwhile
+      const tries = row.tries + 1;
+      const delay = Math.min(RETRY_BASE_S * 2 ** (tries - 1), RETRY_MAX_S);
+      this.tdb
+        .prepare(
+          `UPDATE thumbs SET status = 'pending', tries = ?, last_error = ?, next_try_at = ?,
+             updated_at = ? WHERE cid = ?`,
+        )
+        .run(tries, message, this.now() + delay, this.now(), row.cid);
+      return "failed";
+    }
+  }
+
+  private async cat(cid: string): Promise<Buffer> {
+    const q = new URLSearchParams({
+      arg: cid,
+      offline: "true",
+      length: String(MAX_INPUT_BYTES + 1),
+    });
+    const f = this.opts.fetch ?? fetch;
+    const res = await f(`${this.opts.apiUrl.replace(/\/+$/, "")}/api/v0/cat?${q}`, {
+      method: "POST",
+      signal: AbortSignal.timeout(CAT_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      const text = (await res.text()).slice(0, 300);
+      let message = text;
+      try {
+        message = String((JSON.parse(text) as { Message?: unknown }).Message ?? text);
+      } catch {
+        // not JSON
+      }
+      if (/is a directory/i.test(message)) throw new InvalidImageError("a directory, not a file");
+      throw new Error(`cat returned ${res.status}: ${message}`);
+    }
+    const body = Buffer.from(await res.arrayBuffer());
+    if (body.length > MAX_INPUT_BYTES) {
+      throw new InvalidImageError(`larger than ${MAX_INPUT_BYTES} bytes`);
+    }
+    return body;
+  }
+}
+
+const IDLE_SLEEP_MS = 30_000;
+const PROGRESS_MS = 60_000;
+
+/**
+ * The `thumbs-worker` loop: one thumbnail at a time. When nothing is due it waits for new cards
+ * while the parent is syncing, and exits once the parent has caught up (`parentCaughtUp()`).
+ */
+export async function runThumbWorker(
+  maker: ThumbMaker,
+  log: Logger,
+  signal: AbortSignal,
+  parentCaughtUp: () => boolean,
+  idleSleepMs = IDLE_SLEEP_MS,
+): Promise<void> {
+  await maker.check();
+  maker.queue();
+  log.info(maker.counts(), "thumbnail worker started");
+  const done = { made: 0, invalid: 0, failed: 0 };
+  let reported = Date.now();
+  let queued = Date.now();
+  const progress = (msg: string) => {
+    const minutes = Math.max(1 / 60, (Date.now() - reported) / 60_000);
+    log.info({ ...maker.counts(), ...done, perMin: Math.round(done.made / minutes) }, msg);
+    done.made = done.invalid = done.failed = 0;
+    reported = Date.now();
+  };
+  while (!signal.aborted) {
+    if (Date.now() - queued >= idleSleepMs) {
+      maker.queue();
+      queued = Date.now();
+    }
+    const r = await maker.makeNext();
+    if (r === "none") {
+      if (parentCaughtUp()) break;
+      // wait for new cards, waking early when the parent reports it has caught up
+      for (let t = 0; t < idleSleepMs && !parentCaughtUp() && !signal.aborted; t += 1000) {
+        await sleep(Math.min(1000, idleSleepMs - t), undefined, { signal }).catch(() => {});
+      }
+      continue;
+    }
+    done[r]++;
+    if (Date.now() - reported >= PROGRESS_MS) progress("thumbnails");
+  }
+  progress(signal.aborted ? "thumbnail worker stopped" : "thumbnail worker done");
 }

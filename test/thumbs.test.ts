@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import sharp from "sharp";
 import { uiCsp } from "../src/api/ui.ts";
 import { openDb } from "../src/indexer/db.ts";
-import { encodeThumb, makeThumbs, thumbPath } from "../src/indexer/thumbs.ts";
+import { ThumbScheduler } from "../src/indexer/thumb-scheduler.ts";
+import { encodeThumb, openThumbDb, runThumbWorker, ThumbMaker } from "../src/indexer/thumbs.ts";
+import { createLogger } from "../src/shared/log.ts";
 import { collectTags, thumbUrl } from "../ui/lib/monacard.js";
 import { coreRoot, testApi } from "./helpers/api.ts";
 
 const CID1 = `Qm${"a".repeat(44)}`;
 const CID2 = `Qm${"b".repeat(44)}`;
 const CID3 = `Qm${"c".repeat(44)}`;
-const SIZE = { width: 420, quality: 80, maxBytes: 100 * 1024 };
+const SIZE = { width: 420, maxBytes: 100 * 1024 };
+const log = createLogger("silent", "test");
 
 const dirs: string[] = [];
 function tempDir() {
@@ -24,8 +29,6 @@ function tempDir() {
 after(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 });
 });
-/** Read through a buffer: libvips keeps files it opened, which Windows cannot then delete. */
-const meta = (file: string) => sharp(readFileSync(file)).metadata();
 
 /** A noisy card-sized PNG (noise keeps the WebP from being trivially small). */
 async function cardPng(width = 840, height = 1200): Promise<Buffer> {
@@ -99,9 +102,12 @@ describe("thumbs: making", () => {
     return { f, calls };
   }
 
-  it("makes thumbnails, retries missing content, gives up on non-images", async () => {
+  const body = (tdb: ReturnType<typeof openThumbDb>, cid: string) =>
+    (tdb.prepare("SELECT body FROM thumb_bodies WHERE cid = ?").get(cid) as { body: Buffer }).body;
+
+  it("makes thumbnails into thumbs.db, retries missing content, gives up on non-images", async () => {
     const db = setup();
-    const dir = tempDir();
+    const tdb = openThumbDb(":memory:");
     let now = 1_000_000_000_000;
     const png = await cardPng(560, 800);
     const node = kubo(
@@ -110,44 +116,126 @@ describe("thumbs: making", () => {
         [CID2, Buffer.from("hello")],
       ]),
     );
-    const opts = { apiUrl: "http://kubo:5001", dir, fetch: node.f, now: () => now, ...SIZE };
-    let r = await makeThumbs(db, opts);
-    assert.deepEqual(r, { ok: 1, made: 1, invalid: 1, failed: 1, left: 1 });
-    const file = thumbPath(dir, CID1);
-    assert.equal((await meta(file)).format, "webp");
-    const row = (cid: string) =>
-      db.prepare("SELECT status, tries, next_try_at FROM ipfs_thumbs WHERE cid = ?").get(cid) as {
-        status: string;
-        tries: number;
-      };
-    assert.equal(row(CID1).status, "ok");
-    assert.equal(row(CID2).status, "invalid");
-    assert.equal(row(CID3).status, "pending");
-    assert.equal(row(CID3).tries, 1);
+    const opts = { apiUrl: "http://kubo:5001", fetch: node.f, now: () => now, ...SIZE };
+    const maker = new ThumbMaker(db, tdb, opts);
+    assert.equal(maker.queue(), 3);
+    assert.equal(maker.queue(), 0);
+    assert.deepEqual(maker.counts(), { ok: 0, due: 3, waiting: 0, invalid: 0 });
+    assert.equal(await maker.makeNext(), "made");
+    assert.equal(await maker.makeNext(), "invalid");
+    assert.equal(await maker.makeNext(), "failed");
+    assert.equal(await maker.makeNext(), "none");
+    assert.deepEqual(maker.counts(), { ok: 1, due: 0, waiting: 1, invalid: 1 });
+    assert.equal((await sharp(body(tdb, CID1)).metadata()).format, "webp");
+    assert.deepEqual(node.calls, [CID1, CID2, CID3]);
 
-    // nothing due: the node is not asked
-    node.calls.length = 0;
-    r = await makeThumbs(db, opts);
-    assert.deepEqual(r, { ok: 1, made: 0, invalid: 0, failed: 0, left: 1 });
-    assert.deepEqual(node.calls, []);
-
-    // the node got CID3; a deleted file is made again
+    // the node got CID3 after the retry delay
     now += 6 * 60 * 1000;
-    rmSync(file);
     const later = kubo(
       new Map([
         [CID1, png],
         [CID3, png],
       ]),
     );
-    r = await makeThumbs(db, { ...opts, fetch: later.f });
-    assert.deepEqual(r, { ok: 2, made: 2, invalid: 0, failed: 0, left: 0 });
-    assert.deepEqual(later.calls.sort(), [CID1, CID3]);
+    const maker2 = new ThumbMaker(db, tdb, { ...opts, fetch: later.f });
+    assert.equal(await maker2.makeNext(), "made");
+    assert.equal(await maker2.makeNext(), "none");
+    assert.deepEqual(later.calls, [CID3]);
 
-    // new size settings: everything is made again
-    r = await makeThumbs(db, { ...opts, fetch: later.f, width: 210 });
-    assert.equal(r.made, 2);
-    assert.equal((await meta(file)).width, 210);
+    // other size settings: everything is made again (the old one is served meanwhile)
+    const small = new ThumbMaker(db, tdb, { ...opts, fetch: later.f, width: 210 });
+    assert.equal(small.counts().due, 2);
+    assert.equal(await small.makeNext(), "made");
+    assert.equal(await small.makeNext(), "made");
+    assert.equal(await small.makeNext(), "none");
+    assert.equal((await sharp(body(tdb, CID1)).metadata()).width, 210);
+  });
+
+  it("the worker exits when nothing is due once the parent has caught up", async () => {
+    const db = setup();
+    const tdb = openThumbDb(":memory:");
+    const png = await cardPng(560, 800);
+    const node = kubo(
+      new Map([
+        [CID1, png],
+        [CID2, png],
+        [CID3, png],
+      ]),
+    );
+    const maker = new ThumbMaker(db, tdb, { apiUrl: "http://kubo:5001", fetch: node.f, ...SIZE });
+    let caughtUp = false;
+    const run = runThumbWorker(maker, log, new AbortController().signal, () => caughtUp, 20);
+    try {
+      for (let i = 0; i < 200 && maker.counts().ok < 3; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      assert.equal(maker.counts().ok, 3);
+    } finally {
+      caughtUp = true;
+      await run;
+    }
+  });
+});
+
+describe("thumbs: scheduler", () => {
+  class FakeChild extends EventEmitter {
+    sent: unknown[] = [];
+    killed: string[] = [];
+    send(m: unknown) {
+      this.sent.push(m);
+      return true;
+    }
+    kill(sig: string) {
+      this.killed.push(sig);
+      setImmediate(() => this.emit("exit", 0, null));
+      return true;
+    }
+  }
+
+  it("uses a worker while syncing and tells it when caught up", async () => {
+    const db = openDb(":memory:");
+    const children: FakeChild[] = [];
+    const spawn = () => {
+      const c = new FakeChild();
+      children.push(c);
+      return c as unknown as ChildProcess;
+    };
+    const cfg = {
+      thumbs: true,
+      ipfsApiUrl: "http://127.0.0.1:1",
+      thumbDbPath: path.join(tempDir(), "thumbs.db"),
+    };
+    const s = ThumbScheduler.create(db, cfg, log, spawn);
+    assert.ok(s !== null);
+    s.tick(false, 10);
+    s.tick(false, 11);
+    assert.equal(children.length, 1);
+    assert.ok(s.workerRunning);
+    s.tick(true, 12);
+    s.tick(true, 12);
+    assert.deepEqual(children[0]?.sent, [{ caughtUp: true }]);
+    children[0]?.emit("exit", 0, null);
+    assert.ok(!s.workerRunning);
+    // caught up with nothing to do: no new worker
+    s.tick(true, 12);
+    assert.equal(children.length, 1);
+    await s.stop();
+    assert.equal(ThumbScheduler.create(db, { ...cfg, thumbs: false }, log, spawn), null);
+    assert.equal(ThumbScheduler.create(db, { ...cfg, ipfsApiUrl: null }, log, spawn), null);
+  });
+
+  it("stops the worker", async () => {
+    const db = openDb(":memory:");
+    const child = new FakeChild();
+    const s = ThumbScheduler.create(
+      db,
+      { thumbs: true, ipfsApiUrl: "http://127.0.0.1:1", thumbDbPath: path.join(tempDir(), "t.db") },
+      log,
+      () => child as unknown as ChildProcess,
+    );
+    s?.tick(false, 1);
+    await s?.stop();
+    assert.deepEqual(child.killed, ["SIGTERM"]);
   });
 });
 
@@ -161,9 +249,12 @@ describe("thumbs: serving", () => {
   it("returns a made thumbnail with CORS, 404 until then", async () => {
     const t = api();
     const body = Buffer.from("RIFF\0\0\0\0WEBPVP8 ");
-    const { mkdirSync } = await import("node:fs");
-    mkdirSync(path.join(t.dir, "thumbs"), { recursive: true });
-    writeFileSync(path.join(t.dir, "thumbs", `${CID1}.webp`), body);
+    // before thumbs.db exists
+    const early = await t.app.inject({ method: "GET", url: `/thumb/${CID1}.webp` });
+    assert.equal(early.statusCode, 404);
+    const tdb = openThumbDb(path.join(t.dir, "thumbs.db"));
+    tdb.prepare("INSERT INTO thumb_bodies (cid, body) VALUES (?, ?)").run(CID1, body);
+    tdb.close();
     const res = await t.app.inject({
       method: "GET",
       url: `/thumb/${CID1}.webp`,
@@ -212,7 +303,7 @@ describe("thumbs: serving", () => {
     assert.equal(thumbUrl("../x", "/thumb/"), null);
     assert.equal(thumbUrl(CID1, null), null);
     assert.match(
-      uiCsp("https://img.example.org/thumb/", "/ipfs/"),
+      uiCsp("https://img.example.org/ipfs/"),
       /img-src 'self' data: https:\/\/img\.example\.org;/,
     );
   });

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { fork } from "node:child_process";
 import cluster from "node:cluster";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
@@ -9,6 +10,7 @@ import { JsonRpcClient } from "./api/upstreams.ts";
 import { CoreClient } from "./core-client/client.ts";
 import { getMeta, lastBlock, openDb, rollbackTo, SCHEMA_VERSION } from "./indexer/db.ts";
 import { Indexer, IndexerError } from "./indexer/indexer.ts";
+import { openThumbDb, runThumbWorker, ThumbMaker } from "./indexer/thumbs.ts";
 import { loadConfig, redactConfig } from "./shared/config.ts";
 import { stringifyJson } from "./shared/json.ts";
 import { createLogger } from "./shared/log.ts";
@@ -40,7 +42,9 @@ async function index(): Promise<number> {
   const log = createLogger(config.logLevel, "indexer");
   const db = openDb(config.dbPath);
   const core = new CoreClient(config.coreUrl);
-  const indexer = new Indexer(db, core, log, config);
+  const spawnThumbWorker = () =>
+    fork(fileURLToPath(import.meta.url), ["thumbs-worker"], { serialization: "json" });
+  const indexer = new Indexer(db, core, log, config, { spawnThumbWorker });
   const ac = new AbortController();
   const stop = () => {
     log.info("stopping");
@@ -60,6 +64,43 @@ async function index(): Promise<number> {
     return 1;
   } finally {
     db.close();
+  }
+}
+
+/** Child of `index` (src/indexer/thumb-scheduler.ts): makes thumbnails one at a time. */
+async function thumbsWorker(): Promise<number> {
+  const config = loadConfig();
+  const log = createLogger(config.logLevel, "thumbs");
+  if (!config.ipfsApiUrl) {
+    log.error("MB_IPFS_API_URL is required");
+    return 1;
+  }
+  const main = openDb(config.dbPath, { readonly: true });
+  const tdb = openThumbDb(config.thumbDbPath);
+  const maker = new ThumbMaker(main, tdb, {
+    apiUrl: config.ipfsApiUrl,
+    width: config.thumbWidth,
+    maxBytes: config.thumbMaxBytes,
+  });
+  const ac = new AbortController();
+  let caughtUp = false;
+  process.on("message", (m: { caughtUp?: boolean }) => {
+    if (m.caughtUp === true) caughtUp = true;
+  });
+  // the parent stopped or died: finish the current image and leave
+  process.once("disconnect", () => ac.abort());
+  process.once("SIGINT", () => ac.abort());
+  process.once("SIGTERM", () => ac.abort());
+  try {
+    await runThumbWorker(maker, log, ac.signal, () => caughtUp);
+    return 0;
+  } catch (e) {
+    log.error({ err: (e as Error).message }, "thumbnail worker failed");
+    return 1;
+  } finally {
+    tdb.close();
+    main.close();
+    if (process.connected) process.disconnect?.();
   }
 }
 
@@ -251,6 +292,8 @@ export async function main(argv: string[]): Promise<number> {
       return reindex(args);
     case "addrindex":
       return addrindex();
+    case "thumbs-worker":
+      return thumbsWorker();
     case "status":
       return status();
     case "serve":
