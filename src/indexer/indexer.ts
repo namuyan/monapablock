@@ -7,13 +7,14 @@ import { fetchXcpSupply } from "../shared/market.ts";
 import { applyBlock, seedNativeAssets } from "./apply.ts";
 import { type Db, getMeta, getStoredBlock, lastBlock, rollbackTo, setMeta } from "./db.ts";
 import { fetchExtInfo } from "./extinfo-fetch.ts";
+import { PIN_INTERVAL_MS, pinIpfs } from "./ipfs-pin.ts";
 import { compileMarketCaps } from "./marketcap.ts";
 
 export type IndexerConfig = Pick<
   Config,
   "network" | "pollIntervalMs" | "startBlock" | "maxReorgDepth"
 > &
-  Partial<Pick<Config, "quoteAssets" | "extInfoFetch" | "ipfsApiUrl">>;
+  Partial<Pick<Config, "quoteAssets" | "extInfoFetch" | "ipfsApiUrl" | "ipfsPin">>;
 
 /** counterblock fetched extended asset info every hour. */
 const EXTINFO_INTERVAL_MS = 60 * 60 * 1000;
@@ -42,6 +43,8 @@ export class Indexer {
   private coreHeight: number | null = null;
   private extInfoAt = 0;
   private extInfoRun: Promise<void> | null = null;
+  private pinAt = 0;
+  private pinRun: Promise<void> | null = null;
 
   constructor(db: Db, core: CoreClient, log: Logger, cfg: IndexerConfig) {
     this.db = db;
@@ -222,6 +225,22 @@ export class Indexer {
       });
   }
 
+  /** Start the 5-minute IPFS pin pass in the background (not awaited). */
+  private startIpfsPin(): void {
+    const apiUrl = this.cfg.ipfsApiUrl;
+    if (this.cfg.ipfsPin !== true || !apiUrl || this.pinRun !== null) return;
+    if (Date.now() - this.pinAt < PIN_INTERVAL_MS) return;
+    this.pinAt = Date.now();
+    this.pinRun = pinIpfs(this.db, { apiUrl }, this.log)
+      .then(() => undefined)
+      .catch((e: unknown) => {
+        this.log.warn({ err: (e as Error).message }, "IPFS pin pass failed");
+      })
+      .finally(() => {
+        this.pinRun = null;
+      });
+  }
+
   async run(signal: AbortSignal): Promise<void> {
     let backoff = 1000;
     // core may still be starting: retry transient errors here too
@@ -265,6 +284,7 @@ export class Indexer {
         } else if (r === "caught_up") {
           await this.compileMarketCaps();
           this.startExtInfoFetch();
+          this.startIpfsPin();
           await sleep(this.cfg.pollIntervalMs, undefined, { signal }).catch(() => {});
         }
       } catch (e) {

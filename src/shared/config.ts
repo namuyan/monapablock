@@ -90,6 +90,25 @@ export interface Config {
   ipfsApiUrl: string | null;
   /** `index` fetches extended asset info (.json descriptions) once an hour. */
   extInfoFetch: boolean;
+  /** `index` pins the CIDs seen on chain (Monacard images, ipfs:// asset info) every 5 minutes. */
+  ipfsPin: boolean;
+  /** Serve /ipfs/<cid>[/path] from the IPFS node, for CIDs seen on chain only. */
+  ipfsProxy: boolean;
+  /** Let other sites use /ipfs/ (CORS, and requests marked Sec-Fetch-Site: cross-site). */
+  ipfsProxyCrossSite: boolean;
+  /** Largest content served by /ipfs/, in bytes. */
+  ipfsProxyMaxBytes: number;
+  /** Requests per IP per window on /ipfs/ (0 disables). Split across workers. */
+  ipfsRateLimit: number;
+  /** Bytes of /ipfs/ content cached per worker (0 disables). */
+  ipfsCacheBytes: number;
+  /** Serve the web UI on /ui/. */
+  ui: boolean;
+  /**
+   * Base URL the web UI puts in front of a CID to show an image: "/ipfs/" (this service's
+   * proxy) or a gateway such as https://ipfs.example.org/ipfs/. null: the UI shows no images.
+   */
+  uiIpfsGateway: string | null;
 }
 
 // regtest avoids 24100, the default RPC (API v1) port of counterparty-core on regtest
@@ -139,6 +158,17 @@ function list(env: Env, key: string, fallback: readonly string[]): string[] {
     .filter((s) => s !== "");
 }
 
+/** MB_UI_IPFS_GATEWAY: a base ending in "/"; "none" turns images off; default "/ipfs/" with the proxy. */
+function uiGateway(env: Env, ipfsProxy: boolean): string | null {
+  const v = env.MB_UI_IPFS_GATEWAY;
+  if (v === undefined || v === "") return ipfsProxy ? "/ipfs/" : null;
+  if (v === "none") return null;
+  if (!/^(https?:\/\/[^\s"'<>]+|\/[^\s"'<>]*)$/.test(v)) {
+    throw new Error(`MB_UI_IPFS_GATEWAY must be an http(s) URL or a path: ${v}`);
+  }
+  return v.endsWith("/") ? v : `${v}/`;
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const network = str(env, "MB_NETWORK", "mainnet");
   if (!(NETWORKS as readonly string[]).includes(network)) {
@@ -147,6 +177,7 @@ export function loadConfig(env: Env = process.env): Config {
   const net = network as Network;
   const dataDir = path.resolve(expandHome(str(env, "MB_DATA_DIR", `~/.monapablock/${net}`)));
   const coreUrl = optStr(env, "MB_CORE_URL") ?? `http://127.0.0.1:${DEFAULT_CORE_API_PORT[net]}`;
+  const ipfsProxy = bool(env, "MB_IPFS_PROXY", false);
 
   return {
     network: net,
@@ -192,6 +223,14 @@ export function loadConfig(env: Env = process.env): Config {
     backendRpcUrl: optStr(env, "MB_BACKEND_RPC_URL"),
     ipfsApiUrl: optStr(env, "MB_IPFS_API_URL"),
     extInfoFetch: bool(env, "MB_EXTINFO_FETCH", true),
+    ipfsPin: bool(env, "MB_IPFS_PIN", true),
+    ipfsProxy,
+    ipfsProxyCrossSite: bool(env, "MB_IPFS_PROXY_CROSS_SITE", false),
+    ipfsProxyMaxBytes: Math.max(1, int(env, "MB_IPFS_PROXY_MAX_MB", 10)) * 1024 * 1024,
+    ipfsRateLimit: Math.max(0, int(env, "MB_IPFS_RATE_LIMIT", 120)),
+    ipfsCacheBytes: Math.max(0, int(env, "MB_IPFS_CACHE_MB", 64)) * 1024 * 1024,
+    ui: bool(env, "MB_UI", true),
+    uiIpfsGateway: uiGateway(env, ipfsProxy),
   };
 }
 

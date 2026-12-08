@@ -4,6 +4,7 @@ import { type Db, lastBlock, openDb, type StoredBlock } from "../indexer/db.ts";
 import type { Config } from "../shared/config.ts";
 import type { Logger } from "../shared/log.ts";
 import { Lru, Semaphore } from "../shared/lru.ts";
+import { BytesLru } from "./ipfs-proxy.ts";
 import { RateLimiter, ResponseCache } from "./protect.ts";
 import { JsonRpcClient, limitedFetch } from "./upstreams.ts";
 
@@ -155,6 +156,12 @@ export interface ApiContext {
   v2Cache: ResponseCache;
   /** Immutable data (confirmed transactions), kept across blocks. */
   txCache: Lru<string, unknown>;
+  /** Per-IP limit for /ipfs/ (this worker's share). */
+  ipfsRateLimiter: RateLimiter;
+  /** IPFS contents served by /ipfs/ (content addressed, never invalidated). */
+  ipfsCache: BytesLru;
+  /** fetch for the IPFS node's API. */
+  ipfsFetch: typeof fetch;
   version: string;
 }
 
@@ -207,6 +214,13 @@ export function createContext(
       () => state.localTip()?.block_index ?? null,
     ),
     txCache: new Lru(20_000),
+    ipfsRateLimiter: new RateLimiter(
+      config.ipfsRateLimit > 0 ? Math.max(1, Math.ceil(config.ipfsRateLimit / config.workers)) : 0,
+      config.rateWindowMs,
+      config.rateLimitExempt,
+    ),
+    ipfsCache: new BytesLru(config.ipfsCacheBytes),
+    ipfsFetch: base,
     version,
   };
 }

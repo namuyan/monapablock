@@ -8,6 +8,7 @@ import {
 } from "../shared/constants.ts";
 import { txStatsCategory } from "../shared/events.ts";
 import { type Json, parseJson, stringifyJson } from "../shared/json.ts";
+import { parseMonacardObject } from "../shared/monacard.ts";
 import { CB_PREC, cbNormalize, D } from "../shared/pydecimal.ts";
 import { isFungible } from "../shared/tracked.ts";
 import type { Db } from "./db.ts";
@@ -87,6 +88,10 @@ function prepareStatements(db: Db) {
     ),
     insertDescription: db.prepare(
       "INSERT INTO asset_descriptions (event_index, asset, description, block_index) VALUES (?, ?, ?, ?)",
+    ),
+    hasCard: db.prepare("SELECT 1 FROM monacards WHERE asset = ? LIMIT 1"),
+    insertCard: db.prepare(
+      "INSERT INTO monacards (event_index, asset, card, cid, block_index) VALUES (?, ?, ?, ?, ?)",
     ),
     insertOwner: db.prepare(
       "INSERT INTO asset_owners (event_index, asset, owner, block_index) VALUES (?, ?, ?, ?)",
@@ -183,6 +188,7 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
       if (asset !== null) {
         if (ISSUANCE_EVENTS.has(e.event)) {
           bookDescription(s, e, asset, height);
+          bookMonacard(s, e, asset, height);
           bookOwner(s, e, asset, height);
         }
         s.insertHistory.run(
@@ -248,6 +254,22 @@ function bookDescription(s: Statements, e: CoreEvent, asset: string, height: num
       height,
     );
   }
+}
+
+/**
+ * Monacard (migration 0007): every issuance of an asset whose description is, or has been, a
+ * card adds a row (the card, or NULL when the description is no longer one).
+ */
+function bookMonacard(s: Statements, e: CoreEvent, asset: string, height: number): void {
+  const card = parseMonacardObject(e.params.description);
+  if (card === null && s.hasCard.get(asset) === undefined) return;
+  s.insertCard.run(
+    e.event_index,
+    asset,
+    card === null ? null : JSON.stringify(card),
+    card === null ? null : String(card.cid),
+    height,
+  );
 }
 
 interface LastBalance {

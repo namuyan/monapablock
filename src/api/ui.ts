@@ -1,0 +1,120 @@
+import { createHash } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { ApiContext } from "./context.ts";
+
+/**
+ * The web UI: static files under ui/ served on /ui/ (no build step), plus /ui/config.json
+ * with the settings the pages need. Files are read once and kept in memory.
+ */
+
+export const UI_DIR = fileURLToPath(new URL("../../ui/", import.meta.url));
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".md": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+/** Images may come from the configured IPFS gateway when it is on another origin. */
+export function uiCsp(gateway: string | null): string {
+  let img = "'self' data:";
+  if (gateway !== null && /^https?:\/\//.test(gateway)) img += ` ${new URL(gateway).origin}`;
+  return [
+    "default-src 'self'",
+    `img-src ${img}`,
+    "style-src 'self' 'unsafe-inline'",
+    // Vue compiles the components' templates at run time (no build step)
+    "script-src 'self' 'unsafe-eval'",
+    "connect-src 'self'",
+    "frame-ancestors 'none'",
+    "base-uri 'none'",
+    "form-action 'none'",
+  ].join("; ");
+}
+
+interface Cached {
+  type: string;
+  body: Buffer;
+  etag: string;
+}
+
+const files = new Map<string, Promise<Cached | null>>();
+
+async function load(rel: string): Promise<Cached | null> {
+  const full = path.resolve(UI_DIR, rel);
+  if (!full.startsWith(UI_DIR)) return null;
+  try {
+    if (!(await stat(full)).isFile()) return null;
+  } catch {
+    return null;
+  }
+  const body = await readFile(full);
+  const etag = `"${createHash("sha256").update(body).digest("base64url").slice(0, 22)}"`;
+  return { type: TYPES[path.extname(full)] ?? "application/octet-stream", body, etag };
+}
+
+/** The settings a page needs (read by ui/lib/config.js). */
+export function uiConfig(ctx: ApiContext) {
+  return {
+    network: ctx.config.network,
+    version: ctx.version,
+    rpc_path: ctx.config.rpcPaths[0] ?? "/api/",
+    v2: ctx.config.v2Proxy,
+    ipfs_gateway: ctx.config.uiIpfsGateway,
+    quote_assets: ctx.config.quoteAssets,
+  };
+}
+
+async function serve(req: FastifyRequest, reply: FastifyReply, rel: string, csp: string) {
+  if (rel === "" || rel.endsWith("/")) rel += "index.html";
+  if (rel.split("/").some((s) => s === ".." || s.startsWith("."))) {
+    return reply.code(404).type("text/plain").send("Not found");
+  }
+  let p = files.get(rel);
+  if (p === undefined) {
+    p = load(rel);
+    files.set(rel, p);
+  }
+  const f = await p;
+  if (f === null) {
+    files.delete(rel);
+    return reply.code(404).type("text/plain").send("Not found");
+  }
+  reply.header("ETag", f.etag);
+  reply.header("Cache-Control", "no-cache");
+  reply.header("X-Content-Type-Options", "nosniff");
+  if (f.type.startsWith("text/html")) {
+    reply.header("Content-Security-Policy", csp);
+    reply.header("Referrer-Policy", "same-origin");
+  }
+  if (req.headers["if-none-match"] === f.etag) return reply.code(304).send();
+  return reply.code(200).type(f.type).send(f.body);
+}
+
+export function registerUi(app: FastifyInstance, ctx: ApiContext): void {
+  const csp = uiCsp(ctx.config.uiIpfsGateway);
+  app.get("/", (_req, reply) => reply.redirect("/ui/"));
+  app.get("/ui", (_req, reply) => reply.redirect("/ui/"));
+  app.get("/ui/config.json", (_req, reply) => {
+    reply.header("Cache-Control", "no-cache");
+    return reply.type("application/json").send(JSON.stringify(uiConfig(ctx)));
+  });
+  app.get<{ Params: { "*": string } }>("/ui/*", (req, reply) => {
+    let rel: string;
+    try {
+      rel = decodeURIComponent(req.params["*"] ?? "");
+    } catch {
+      return reply.code(400).type("text/plain").send("Bad path");
+    }
+    return serve(req, reply, rel, csp);
+  });
+}

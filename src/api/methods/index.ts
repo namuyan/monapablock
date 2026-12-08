@@ -8,6 +8,7 @@ import { dexMethods } from "./dex.ts";
 import { ledgerMethods } from "./ledger.ts";
 import { marketMethods } from "./markets.ts";
 import { messageMethods } from "./messages.ts";
+import { monacardMethods } from "./monacard.ts";
 
 /** counterblock methods that monapablock drops (see docs/MIGRATION.md). */
 export const DEPRECATED_METHODS = [
@@ -110,6 +111,7 @@ export function buildMethods(): Map<string, MethodDef> {
     dexMethods,
     marketMethods,
     messageMethods,
+    monacardMethods,
   ]) {
     for (const [name, def] of Object.entries(group)) m.set(name, def);
   }

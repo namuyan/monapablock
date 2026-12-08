@@ -10,9 +10,11 @@ import { esploraTxs, esploraUtxos } from "../esplora/esplora.ts";
 import { addressToScript } from "../shared/address.ts";
 import { stringifyJson } from "../shared/json.ts";
 import { type ApiContext, isCaughtUp, isCoreCaughtUp } from "./context.ts";
+import { ipfsHandler } from "./ipfs-proxy.ts";
 import { handleRpc, type MethodDef, RpcError } from "./jsonrpc.ts";
 import { buildMethods } from "./methods/index.ts";
 import { isCacheableV2 } from "./protect.ts";
+import { registerUi } from "./ui.ts";
 import { UpstreamError } from "./upstreams.ts";
 
 /** counterblock's CORS headers (lib/processor/api.py _set_cors_headers). */
@@ -311,6 +313,12 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
       );
     },
   );
+
+  if (ctx.config.ipfsProxy) {
+    const handler = (req: FastifyRequest, reply: FastifyReply) => ipfsHandler(ctx, req, reply);
+    app.route({ method: ["GET", "HEAD"], url: "/ipfs/*", handler });
+  }
+  if (ctx.config.ui) registerUi(app, ctx);
 
   app.setNotFoundHandler((_req, reply) => json(reply, 404, { error: "Not found" }));
   app.setErrorHandler((err, _req, reply) => {
