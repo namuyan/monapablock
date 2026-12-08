@@ -283,7 +283,7 @@ describe("thumbs: scheduler", () => {
 describe("thumbs: serving", () => {
   function api(env: Record<string, string> = {}) {
     const dir = tempDir();
-    const t = testApi([coreRoot()], { MB_DATA_DIR: dir, ...env });
+    const t = testApi([coreRoot()], { MB_DATA_DIR: dir, MB_IPFS: "true", ...env });
     return { ...t, dir };
   }
 

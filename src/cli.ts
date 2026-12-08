@@ -72,7 +72,7 @@ async function thumbsWorker(): Promise<number> {
   const config = loadConfig();
   const log = createLogger(config.logLevel, "thumbs");
   if (!config.ipfsApiUrl) {
-    log.error("MB_IPFS_API_URL is required");
+    log.error("MB_IPFS is off");
     return 1;
   }
   const main = openDb(config.dbPath, { readonly: true });

@@ -183,7 +183,7 @@ async function fetchWeb(url: string, get: WebGetter): Promise<FetchResult> {
 }
 
 async function fetchIpfs(url: string, apiUrl: string | null): Promise<FetchResult> {
-  if (apiUrl === null) return [false, "Request error: MB_IPFS_API_URL is not set"];
+  if (apiUrl === null) return [false, "Request error: MB_IPFS is off"];
   const path = url.replace("ipfs://", "");
   let text: string;
   try {

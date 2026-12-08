@@ -1,8 +1,10 @@
 import { api, store, useLoad } from "../components.js";
 import { classifyInput } from "../lib/format.js";
+import { thumbUrl } from "../lib/monacard.js";
+import { reactive } from "../vendor/vue.esm-browser.prod.js";
 
 /** Dispensers read at a time. */
-const PAGE = 24;
+const PAGE = 30;
 const STATUSES = ["open", "all", "closed"];
 /** core's dispenser status numbers */
 const STATUS_NAMES = { 0: "open", 1: "open_empty_address", 10: "closed", 11: "closing" };
@@ -14,7 +16,9 @@ const STATUS_NAMES = { 0: "open", 1: "open_empty_address", 10: "closed", 11: "cl
  *   /v2/assets/<asset>/dispensers?status=open&verbose=true
  *   /v2/addresses/<address>/dispensers?status=open&verbose=true
  * verbose=true adds the normalized quantities (give_quantity_normalized, satoshirate_normalized,
- * give_remaining_normalized) and asset_info. Pages continue with next_cursor.
+ * give_remaining_normalized) and asset_info. Pages continue with next_cursor, for one asset or
+ * address, or for all when the operator allows it (MB_UI_BROWSE). Assets that are Monacards
+ * (get_monacard_info, one call per page) get a tiny thumbnail.
  */
 export default {
   props: { query: { type: Object, default: () => ({}) } },
@@ -30,12 +34,50 @@ export default {
         ? `/v2/assets/${encodeURIComponent(asset)}/dispensers`
         : "/v2/dispensers";
     const params = { status, verbose: true, limit: PAGE };
+    // asset -> card CID (null: not a card); thumbnails are optional, errors are ignored
+    const cards = reactive({});
+    const lookCards = async (rows) => {
+      if (!store.config.thumb_base) return;
+      const assets = [...new Set(rows.map((d) => d.asset))].filter((a) => !(a in cards));
+      if (assets.length === 0) return;
+      for (const a of assets) cards[a] = null;
+      try {
+        for (const c of await api.rpc("get_monacard_info", { assets })) cards[c.asset] = c.cid;
+      } catch {
+        // no thumbnails
+      }
+    };
     const list = useLoad(
-      () => api.v2Raw(path, params),
+      async () => {
+        const v = await api.v2Raw(path, params);
+        lookCards(v.result ?? []);
+        return v;
+      },
       (v) => !v?.result?.length,
     );
     list.run();
-    return { list, filter, path, params, asset, address, store, since, STATUSES };
+    return {
+      list,
+      filter,
+      path,
+      params,
+      asset,
+      address,
+      store,
+      since,
+      STATUSES,
+      cards,
+      lookCards,
+      thumbUrl,
+    };
+  },
+  computed: {
+    canMore() {
+      const d = this.list.data;
+      return (
+        Boolean(d?.next_cursor) && (this.asset || this.address || store.config.browse === true)
+      );
+    },
   },
   methods: {
     go() {
@@ -54,6 +96,7 @@ export default {
       if (!cursor) return;
       const next = await api.v2Raw(this.path, { ...this.params, cursor });
       this.list.data = { ...next, result: [...this.list.data.result, ...next.result] };
+      this.lookCards(next.result ?? []);
     },
     statusName(n) {
       return STATUS_NAMES[n] ?? String(n);
@@ -78,7 +121,7 @@ export default {
     </form>
     <p class="muted small">{{ $t("dispensers.hint") }}</p>
     <load-state :state="list" v-slot="{ data }">
-      <table class="wide">
+      <table class="wide dispensers">
         <thead>
           <tr>
             <th>{{ $t("dispensers.asset") }}</th>
@@ -92,7 +135,12 @@ export default {
         </thead>
         <tbody>
           <tr v-for="d in data.result" :key="d.tx_hash">
-            <td><asset-link :asset="d.asset" :longname="d.asset_info?.asset_longname" /></td>
+            <td class="asset-cell">
+              <span v-if="store.config.thumb_base" class="mini-card">
+                <img v-if="cards[d.asset]" :src="thumbUrl(cards[d.asset], store.config.thumb_base)" alt="" width="28" height="40" loading="lazy" decoding="async" @error="$event.target.remove()">
+              </span>
+              <asset-link :asset="d.asset" :longname="d.asset_info?.asset_longname" />
+            </td>
             <td class="r"><amount :value="d.give_quantity_normalized" /></td>
             <td class="r"><amount v-if="d.satoshirate_normalized != null" :value="d.satoshirate_normalized" /><amount v-else :q="d.satoshirate" divisible /></td>
             <td class="r"><amount :value="d.give_remaining_normalized" /></td>
@@ -102,7 +150,7 @@ export default {
           </tr>
         </tbody>
       </table>
-      <button v-if="data.next_cursor" type="button" @click="more">{{ $t("state.more") }}</button>
+      <button v-if="canMore" type="button" @click="more">{{ $t("state.more") }}</button>
     </load-state>
     <p class="muted small"><link-text :text="$t('dispensers.moreInfo')" /></p>
   </section>

@@ -88,7 +88,7 @@ export function sniffType(b: Buffer, path: string): string {
 
 async function cat(ctx: ApiContext, arg: string): Promise<IpfsContent> {
   const api = ctx.config.ipfsApiUrl;
-  if (api === null) throw new IpfsError(503, "MB_IPFS_API_URL is not set");
+  if (api === null) throw new IpfsError(503, "MB_IPFS is off");
   const max = ctx.config.ipfsProxyMaxBytes;
   const q = new URLSearchParams({ arg, offline: "true", length: String(max + 1) });
   let res: Response;

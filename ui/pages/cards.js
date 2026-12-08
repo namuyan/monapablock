@@ -9,7 +9,7 @@ const HINT_CARDS = 100;
 
 /**
  * get_monacards: the newest Monacards. Older cards are shown for a search (keyword, tag,
- * author), or by paging when the operator allows it (MB_UI_CARDS_BROWSE).
+ * author), or by paging when the operator allows it (MB_UI_BROWSE).
  */
 export default {
   props: { query: { type: Object, default: () => ({}) } },
@@ -65,7 +65,7 @@ export default {
     canMore() {
       const d = this.list.data;
       if (!d || d.cards.length >= d.total) return false;
-      return this.searching || store.config.cards_browse === true;
+      return this.searching || store.config.browse === true;
     },
   },
   methods: {

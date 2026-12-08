@@ -280,7 +280,7 @@ describe("monacard: API", () => {
   it("/ipfs/ serves known CIDs from the node only", async () => {
     // the stub fetch sends text: an ASCII-only image
     const png = Buffer.concat([Buffer.from("GIF89a"), Buffer.alloc(20)]);
-    const t = api({ MB_IPFS_PROXY: "true" }, png);
+    const t = api({ MB_IPFS: "true" }, png);
     const res = await t.app.inject({ method: "GET", url: `/ipfs/${DAMP_CID}` });
     assert.equal(res.statusCode, 200);
     assert.equal(res.headers["content-type"], "image/gif");
@@ -311,7 +311,7 @@ describe("monacard: API", () => {
   });
 
   it("/ipfs/ reports content the node does not hold", async () => {
-    const t = api({ MB_IPFS_PROXY: "true", MB_IPFS_PROXY_CROSS_SITE: "true" });
+    const t = api({ MB_IPFS: "true", MB_IPFS_PROXY_CROSS_SITE: "true" });
     const res = await t.app.inject({ method: "GET", url: `/ipfs/${DAMP_CID}` });
     assert.equal(res.statusCode, 404);
     assert.equal(res.headers["cache-control"], undefined);

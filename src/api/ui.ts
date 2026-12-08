@@ -64,83 +64,8 @@ async function load(rel: string): Promise<Cached | null> {
 }
 
 /** The settings a page needs (read by ui/lib/config.js). */
-export interface Feature {
-  /** key of the description in ui/messages.js (features.<id>) */
-  id: string;
-  path: string;
-  enabled: boolean;
-  /** Access-Control-Allow-Origin sent, or null (other sites' scripts cannot read it) */
-  cors: string | null;
-  /** requests per IP per window, or null (not limited) */
-  rate_limit: number | null;
-}
-
-/** What this server offers, for the UI's top page (and anyone reading config.json). */
-export function features(ctx: ApiContext): { window_s: number; list: Feature[] } {
-  const c = ctx.config;
-  const limit = (n: number) => (n > 0 ? n : null);
-  const rpc = c.rpcPaths[0] ?? "/api/";
-  return {
-    window_s: c.rateWindowMs / 1000,
-    list: [
-      {
-        id: "rpc",
-        path: `${rpc} (POST)`,
-        enabled: true,
-        cors: c.corsAllowOrigin,
-        rate_limit: null,
-      },
-      {
-        id: "status",
-        path: `${rpc} (GET)`,
-        enabled: true,
-        cors: c.corsAllowOrigin,
-        rate_limit: null,
-      },
-      {
-        id: "v1",
-        path: `${rpc} proxy_to_counterpartyd`,
-        enabled: c.coreRpcUrl !== null,
-        cors: c.corsAllowOrigin,
-        rate_limit: null,
-      },
-      {
-        id: "v2",
-        path: "/v2/",
-        enabled: c.v2Proxy,
-        cors: c.corsAllowOrigin,
-        rate_limit: limit(c.rateLimit),
-      },
-      {
-        id: "esplora",
-        path: "/esplora/address/<address>/…",
-        enabled: ctx.addr.get() !== null,
-        cors: null,
-        rate_limit: limit(c.rateLimit),
-      },
-      {
-        id: "ipfs",
-        path: "/ipfs/<cid>",
-        enabled: c.ipfsProxy,
-        cors: c.ipfsProxyCrossSite ? "*" : null,
-        rate_limit: limit(c.ipfsRateLimit),
-      },
-      {
-        id: "thumb",
-        path: "/thumb/<cid>.webp",
-        enabled: c.thumbs,
-        cors: c.thumbCrossSite ? "*" : null,
-        rate_limit: limit(c.thumbRateLimit),
-      },
-      { id: "healthz", path: "/healthz", enabled: true, cors: null, rate_limit: null },
-      { id: "ui", path: "/ui/", enabled: c.ui, cors: null, rate_limit: null },
-    ],
-  };
-}
-
 export function uiConfig(ctx: ApiContext) {
   return {
-    features: features(ctx),
     network: ctx.config.network,
     version: ctx.version,
     rpc_path: ctx.config.rpcPaths[0] ?? "/api/",
@@ -148,7 +73,7 @@ export function uiConfig(ctx: ApiContext) {
     ipfs_gateway: ctx.config.uiIpfsGateway,
     thumb_base: ctx.config.thumbs ? "/thumb/" : null,
     quote_assets: ctx.config.quoteAssets,
-    cards_browse: ctx.config.uiCardsBrowse,
+    browse: ctx.config.uiBrowse,
   };
 }
 
@@ -180,7 +105,6 @@ async function serve(req: FastifyRequest, reply: FastifyReply, rel: string, csp:
 
 export function registerUi(app: FastifyInstance, ctx: ApiContext): void {
   const csp = uiCsp(ctx.config.uiIpfsGateway);
-  app.get("/", (_req, reply) => reply.redirect("/ui/"));
   app.get("/ui", (_req, reply) => reply.redirect("/ui/"));
   app.get("/ui/config.json", (_req, reply) => {
     reply.header("Cache-Control", "no-cache");

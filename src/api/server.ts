@@ -14,6 +14,7 @@ import { ipfsHandler } from "./ipfs-proxy.ts";
 import { handleRpc, type MethodDef, RpcError } from "./jsonrpc.ts";
 import { buildMethods } from "./methods/index.ts";
 import { isCacheableV2 } from "./protect.ts";
+import { registerRoot } from "./root.ts";
 import { thumbHandler } from "./thumbs.ts";
 import { registerUi } from "./ui.ts";
 import { UpstreamError } from "./upstreams.ts";
@@ -334,6 +335,7 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
     const handler = (req: FastifyRequest, reply: FastifyReply) => thumbHandler(ctx, req, reply);
     app.route({ method: ["GET", "HEAD"], url: "/thumb/*", handler });
   }
+  registerRoot(app, ctx);
   if (ctx.config.ui) registerUi(app, ctx);
 
   app.setNotFoundHandler((_req, reply) => json(reply, 404, { error: "Not found" }));

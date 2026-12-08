@@ -61,7 +61,7 @@ export class ThumbScheduler {
   static create(main: Db, cfg: Partial<ThumbConfig>, log: Logger, spawn?: () => ChildProcess) {
     if (cfg.thumbs !== true) return null;
     if (!cfg.ipfsApiUrl || !cfg.thumbDbPath) {
-      log.info("thumbnails are not made: MB_IPFS_API_URL is not set");
+      log.info("thumbnails are not made: MB_IPFS is off");
       return null;
     }
     const full = {

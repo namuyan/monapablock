@@ -1,0 +1,160 @@
+import type { FastifyInstance } from "fastify";
+import type { ApiContext } from "./context.ts";
+
+/**
+ * GET /: a plain HTML page (no script) listing this server's APIs and features, whether each is
+ * on, its CORS and its rate limit. It works with the web UI turned off too.
+ */
+
+export interface Feature {
+  id: string;
+  path: string;
+  /** what it is (Japanese, like the UI) */
+  label: string;
+  enabled: boolean;
+  /** Access-Control-Allow-Origin sent, or null (other sites' scripts cannot read it) */
+  cors: string | null;
+  /** requests per IP per 30 seconds, or null (not limited) */
+  rateLimit: number | null;
+}
+
+export function features(ctx: ApiContext): Feature[] {
+  const c = ctx.config;
+  const limit = (n: number) => (n > 0 ? n : null);
+  const rpc = c.rpcPaths[0] ?? "/api/";
+  const cors = c.corsAllowOrigin;
+  return [
+    {
+      id: "rpc",
+      path: `${rpc} (POST)`,
+      label: "JSON-RPC 2.0（counterblock 互換のメソッド）",
+      enabled: true,
+      cors,
+      rateLimit: null,
+    },
+    {
+      id: "status",
+      path: `${rpc} (GET)`,
+      label: "サーバーの状態（JSON）",
+      enabled: true,
+      cors,
+      rateLimit: null,
+    },
+    {
+      id: "v1",
+      path: `${rpc} proxy_to_counterpartyd`,
+      label: "counterparty-core の API v1 への中継",
+      enabled: c.coreRpcUrl !== null,
+      cors,
+      rateLimit: null,
+    },
+    {
+      id: "v2",
+      path: "/v2/",
+      label: "counterparty-core の API v2 の中継",
+      enabled: c.v2Proxy,
+      cors,
+      rateLimit: limit(c.rateLimit),
+    },
+    {
+      id: "esplora",
+      path: "/esplora/address/<address>/…",
+      label: "Esplora 形式のアドレスの UTXO・取引（addrindex）",
+      enabled: ctx.addr.get() !== null,
+      cors: null,
+      rateLimit: limit(c.rateLimit),
+    },
+    {
+      id: "ipfs",
+      path: "/ipfs/<cid>",
+      label: "IPFS の中身（モナカードの原寸の画像など。チェーン上の CID だけ）",
+      enabled: c.ipfsProxy,
+      cors: c.ipfsProxyCrossSite ? "*" : null,
+      rateLimit: limit(c.ipfsRateLimit),
+    },
+    {
+      id: "thumb",
+      path: "/thumb/<cid>.webp",
+      label: "モナカードの縮小画像（WebP）",
+      enabled: c.thumbs,
+      cors: c.thumbCrossSite ? "*" : null,
+      rateLimit: limit(c.thumbRateLimit),
+    },
+    {
+      id: "healthz",
+      path: "/healthz",
+      label: "死活監視（200／503）",
+      enabled: true,
+      cors: null,
+      rateLimit: null,
+    },
+    { id: "ui", path: "/ui/", label: "Web UI", enabled: c.ui, cors: null, rateLimit: null },
+  ];
+}
+
+const ESC: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ESC[ch] ?? ch);
+
+export function rootHtml(ctx: ApiContext): string {
+  const rows = features(ctx)
+    .map((f) => {
+      const path = f.enabled && f.id === "ui" ? `<a href="/ui/">${esc(f.path)}</a>` : esc(f.path);
+      return `<tr><td><code>${path}</code></td><td>${esc(f.label)}</td>
+<td class="${f.enabled ? "on" : "off"}">${f.enabled ? "有効" : "無効"}</td>
+<td><code>${f.cors === null ? "なし" : esc(f.cors)}</code></td>
+<td>${f.rateLimit === null ? "なし" : `${f.rateLimit} 回／30 秒`}</td></tr>`;
+    })
+    .join("\n");
+  return `<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>monapablock</title>
+<style>
+body { font: 15px/1.6 system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; color: #222; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 0.35rem 0.6rem; border-bottom: 1px solid #ddd; vertical-align: top; }
+th { font-size: 0.85rem; color: #666; }
+code { font-size: 0.85rem; }
+.on { color: #18794e; white-space: nowrap; }
+.off { color: #a35200; white-space: nowrap; }
+td:last-child { white-space: nowrap; }
+.muted { color: #666; font-size: 0.85rem; }
+</style>
+</head>
+<body>
+<h1>monapablock</h1>
+<p>Monaparty の API サーバー（${esc(ctx.config.network)}・${esc(ctx.version)}）</p>
+<h2>API と機能</h2>
+<table>
+<thead><tr><th>パス</th><th>内容</th><th>状態</th><th>CORS</th><th>回数の制限（IP ごと）</th></tr></thead>
+<tbody>
+${rows}
+</tbody>
+</table>
+<p class="muted">CORS が「なし」のものは、他のサイトのスクリプトからは読めません（サーバー間や同じサイトからは使えます）。</p>
+</body>
+</html>
+`;
+}
+
+export function registerRoot(app: FastifyInstance, ctx: ApiContext): void {
+  app.get("/", (_req, reply) =>
+    reply
+      .type("text/html; charset=utf-8")
+      .header("Cache-Control", "no-cache")
+      .header(
+        "Content-Security-Policy",
+        "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+      )
+      .send(rootHtml(ctx)),
+  );
+}

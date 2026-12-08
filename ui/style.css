@@ -409,3 +409,24 @@ ul.cards .card-asset {
     width: 100%;
   }
 }
+
+/* a tiny Monacard thumbnail in front of an asset name (dispensers) */
+table.dispensers td {
+  vertical-align: middle;
+}
+td.asset-cell {
+  white-space: nowrap;
+}
+.mini-card {
+  display: inline-block;
+  width: 28px;
+  height: 40px;
+  margin-right: 0.4rem;
+  vertical-align: middle;
+}
+.mini-card img {
+  width: 28px;
+  height: 40px;
+  object-fit: contain;
+  border-radius: 2px;
+}

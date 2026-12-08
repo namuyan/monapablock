@@ -84,26 +84,5 @@ export default {
       </load-state>
     </section>
   </div>
-  <section>
-    <h2>{{ $t("home.features") }}</h2>
-    <table class="wide">
-      <thead>
-        <tr>
-          <th>{{ $t("home.path") }}</th><th>{{ $t("home.feature") }}</th><th>{{ $t("home.enabled") }}</th>
-          <th>{{ $t("home.cors") }}</th><th>{{ $t("home.rate") }}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="f in store.config.features?.list ?? []" :key="f.id">
-          <td class="mono">{{ f.path }}</td>
-          <td>{{ $t("features." + f.id) }}</td>
-          <td><span :class="f.enabled ? 'ok' : 'warn'">{{ f.enabled ? $t("home.on") : $t("home.off") }}</span></td>
-          <td class="mono">{{ f.cors ?? $t("home.corsNone") }}</td>
-          <td>{{ f.rate_limit == null ? $t("home.noLimit") : $t("home.rateValue", { n: f.rate_limit, s: store.config.features.window_s }) }}</td>
-        </tr>
-      </tbody>
-    </table>
-    <p class="muted small">{{ $t("home.corsNote") }}</p>
-  </section>
   <request-log :since="since" />`,
 };

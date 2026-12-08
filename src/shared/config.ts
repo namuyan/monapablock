@@ -55,6 +55,7 @@ export interface Config {
   coreConcurrency: number;
   /** Requests per IP per window on /v2/* and /esplora/* (0 disables). Split across workers. */
   rateLimit: number;
+  /** Always RATE_WINDOW_MS (30 seconds). */
   rateWindowMs: number;
   /** IPs never rate limited (core calling the Esplora adapter from the same host). */
   rateLimitExempt: string[];
@@ -86,7 +87,7 @@ export interface Config {
   addrBatch: number;
   /** SQLite page cache of the `addrindex` writer, in MB. */
   addrCacheMb: number;
-  /** IPFS (kubo) HTTP API for extended asset info, e.g. http://127.0.0.1:5001 */
+  /** IPFS (kubo) HTTP API (MB_IPFS_API_URL, default http://127.0.0.1:5001); null when MB_IPFS is off. */
   ipfsApiUrl: string | null;
   /** `index` fetches extended asset info (.json descriptions) once an hour. */
   extInfoFetch: boolean;
@@ -123,8 +124,11 @@ export interface Config {
    * proxy) or a gateway such as https://ipfs.example.org/ipfs/. null: the UI shows no images.
    */
   uiIpfsGateway: string | null;
-  /** The Monacard page may page through every card (otherwise: the newest 24, and search results). */
-  uiCardsBrowse: boolean;
+  /**
+   * The UI may page through every card, market and dispenser (otherwise: the newest page, and
+   * more only for search results).
+   */
+  uiBrowse: boolean;
 }
 
 // regtest avoids 24100, the default RPC (API v1) port of counterparty-core on regtest
@@ -185,6 +189,9 @@ function uiBase(env: Env, key: string, fallback: string | null): string | null {
   return v.endsWith("/") ? v : `${v}/`;
 }
 
+/** The window of every rate limit (MB_RATE_LIMIT, MB_IPFS_RATE_LIMIT, MB_THUMB_RATE_LIMIT). */
+export const RATE_WINDOW_MS = 30_000;
+
 export function loadConfig(env: Env = process.env): Config {
   const network = str(env, "MB_NETWORK", "mainnet");
   if (!(NETWORKS as readonly string[]).includes(network)) {
@@ -193,8 +200,11 @@ export function loadConfig(env: Env = process.env): Config {
   const net = network as Network;
   const dataDir = path.resolve(expandHome(str(env, "MB_DATA_DIR", `~/.monapablock/${net}`)));
   const coreUrl = optStr(env, "MB_CORE_URL") ?? `http://127.0.0.1:${DEFAULT_CORE_API_PORT[net]}`;
-  const ipfsProxy = bool(env, "MB_IPFS_PROXY", false);
-  const thumbs = bool(env, "MB_THUMBS", true);
+  // MB_IPFS switches everything that needs the IPFS node: pinning, ipfs:// extended info,
+  // /ipfs/ and thumbnails
+  const ipfs = bool(env, "MB_IPFS", false);
+  const ipfsProxy = ipfs && bool(env, "MB_IPFS_PROXY", true);
+  const thumbs = ipfs && bool(env, "MB_THUMBS", true);
 
   return {
     network: net,
@@ -223,7 +233,7 @@ export function loadConfig(env: Env = process.env): Config {
     upstreamTimeoutMs: Math.max(1, int(env, "MB_UPSTREAM_TIMEOUT_MS", 30_000)),
     cacheEntries: int(env, "MB_CACHE_ENTRIES", 5000),
     rateLimit: Math.max(0, int(env, "MB_RATE_LIMIT", 30)),
-    rateWindowMs: Math.max(1, int(env, "MB_RATE_WINDOW_MS", 30_000)),
+    rateWindowMs: RATE_WINDOW_MS,
     rateLimitExempt: list(env, "MB_RATE_LIMIT_EXEMPT", ["127.0.0.1", "::1", "::ffff:127.0.0.1"]),
     v2CacheBytes: Math.max(0, int(env, "MB_V2_CACHE_MB", 64)) * 1024 * 1024,
     v2Proxy: bool(env, "MB_V2_PROXY", true),
@@ -238,24 +248,24 @@ export function loadConfig(env: Env = process.env): Config {
     addrBatch: Math.max(1, int(env, "MB_ADDR_BATCH", 50)),
     addrCacheMb: Math.max(2, int(env, "MB_ADDR_CACHE_MB", 128)),
     backendRpcUrl: optStr(env, "MB_BACKEND_RPC_URL"),
-    ipfsApiUrl: optStr(env, "MB_IPFS_API_URL"),
+    ipfsApiUrl: ipfs ? (optStr(env, "MB_IPFS_API_URL") ?? "http://127.0.0.1:5001") : null,
     extInfoFetch: bool(env, "MB_EXTINFO_FETCH", true),
     ipfsPin: bool(env, "MB_IPFS_PIN", true),
     ipfsProxy,
     ipfsProxyCrossSite: bool(env, "MB_IPFS_PROXY_CROSS_SITE", false),
     ipfsProxyMaxBytes: Math.max(1, int(env, "MB_IPFS_PROXY_MAX_MB", 10)) * 1024 * 1024,
-    ipfsRateLimit: Math.max(0, int(env, "MB_IPFS_RATE_LIMIT", 120)),
+    ipfsRateLimit: Math.max(0, int(env, "MB_IPFS_RATE_LIMIT", 30)),
     ipfsCacheBytes: Math.max(0, int(env, "MB_IPFS_CACHE_MB", 64)) * 1024 * 1024,
     thumbs,
     thumbDbPath: path.join(dataDir, "thumbs.db"),
     thumbWidth: Math.min(2000, Math.max(70, int(env, "MB_THUMB_WIDTH", 420))),
     thumbMaxBytes: Math.max(10, int(env, "MB_THUMB_MAX_KB", 100)) * 1024,
     thumbCrossSite: bool(env, "MB_THUMB_CROSS_SITE", true),
-    thumbRateLimit: Math.max(0, int(env, "MB_THUMB_RATE_LIMIT", 600)),
+    thumbRateLimit: Math.max(0, int(env, "MB_THUMB_RATE_LIMIT", 200)),
     thumbCacheBytes: Math.max(0, int(env, "MB_THUMB_CACHE_MB", 32)) * 1024 * 1024,
     ui: bool(env, "MB_UI", true),
     uiIpfsGateway: uiBase(env, "MB_UI_IPFS_GATEWAY", ipfsProxy ? "/ipfs/" : null),
-    uiCardsBrowse: bool(env, "MB_UI_CARDS_BROWSE", false),
+    uiBrowse: bool(env, "MB_UI_BROWSE", false),
   };
 }
 
