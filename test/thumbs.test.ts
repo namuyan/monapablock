@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
@@ -22,8 +22,10 @@ function tempDir() {
   return d;
 }
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 });
 });
+/** Read through a buffer: libvips keeps files it opened, which Windows cannot then delete. */
+const meta = (file: string) => sharp(readFileSync(file)).metadata();
 
 /** A noisy card-sized PNG (noise keeps the WebP from being trivially small). */
 async function cardPng(width = 840, height = 1200): Promise<Buffer> {
@@ -112,7 +114,7 @@ describe("thumbs: making", () => {
     let r = await makeThumbs(db, opts);
     assert.deepEqual(r, { made: 1, invalid: 1, failed: 1, left: 1 });
     const file = thumbPath(dir, CID1);
-    assert.equal((await sharp(file).metadata()).format, "webp");
+    assert.equal((await meta(file)).format, "webp");
     const row = (cid: string) =>
       db.prepare("SELECT status, tries, next_try_at FROM ipfs_thumbs WHERE cid = ?").get(cid) as {
         status: string;
@@ -145,7 +147,7 @@ describe("thumbs: making", () => {
     // new size settings: everything is made again
     r = await makeThumbs(db, { ...opts, fetch: later.f, width: 210 });
     assert.equal(r.made, 2);
-    assert.equal((await sharp(file).metadata()).width, 210);
+    assert.equal((await meta(file)).width, 210);
   });
 });
 
