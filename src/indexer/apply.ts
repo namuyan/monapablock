@@ -187,8 +187,7 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
       const asset = str(p.asset);
       if (asset !== null) {
         if (ISSUANCE_EVENTS.has(e.event)) {
-          bookDescription(s, e, asset, height);
-          bookMonacard(s, e, asset, height);
+          if (bookDescription(s, e, asset, height)) bookMonacard(s, e, asset, height);
           bookOwner(s, e, asset, height);
         }
         s.insertHistory.run(
@@ -238,9 +237,10 @@ function bookOwner(s: Statements, e: CoreEvent, asset: string, height: number): 
 
 /**
  * counterblock parse_issuance calls modify_extended_asset_info for the creating issuance and
- * for a description change (quantity 0, neither a fungible lock nor a transfer).
+ * for a description change (quantity 0, neither a fungible lock nor a transfer). Returns
+ * whether this issuance set the description in counterblock's sense.
  */
-function bookDescription(s: Statements, e: CoreEvent, asset: string, height: number): void {
+function bookDescription(s: Statements, e: CoreEvent, asset: string, height: number): boolean {
   const p = e.params;
   const created = s.hasIssuance.get(asset) === undefined;
   const lock = truthy(p.locked) && isFungible(p);
@@ -253,12 +253,17 @@ function bookDescription(s: Statements, e: CoreEvent, asset: string, height: num
       d === undefined || d === null ? null : String(d),
       height,
     );
+    return true;
   }
+  return false;
 }
 
 /**
- * Monacard (migration 0007): every issuance of an asset whose description is, or has been, a
- * card adds a row (the card, or NULL when the description is no longer one).
+ * Monacard (migrations 0007, 0010): every description change in counterblock's sense
+ * (bookDescription) of an asset whose description is, or has been, a card adds a row (the
+ * card, or NULL when the description is no longer one). Issuing more, locking and transferring
+ * do not change it, even when their description is "" (core then reports "" as the asset's
+ * description; counterblock and the Monacard sites keep the card).
  */
 function bookMonacard(s: Statements, e: CoreEvent, asset: string, height: number): void {
   const card = parseMonacardObject(e.params.description);

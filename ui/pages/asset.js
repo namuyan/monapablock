@@ -3,7 +3,10 @@ import { ipfsUrl, parseMonacard } from "../lib/monacard.js";
 
 /**
  * One asset: get_assets_info, get_monacard_info, get_asset_extended_info, get_asset_history
- * (counterblock-compatible JSON-RPC) and the holders from API v2.
+ * (counterblock-compatible JSON-RPC) and the holders from API v2. The page may be opened by
+ * longname (REALCOIN.2026); get_assets_info resolves it, and the other calls use the asset
+ * name it returns (A12251241959069533326), as counterblock's get_asset_history and
+ * get_asset_extended_info know assets by name only.
  */
 export default {
   props: { asset: String },
@@ -12,15 +15,14 @@ export default {
     const info = useLoad(
       async () => (await api.rpc("get_assets_info", { assetsList: [props.asset] }))[0] ?? null,
     );
+    const name = () => info.data?.asset ?? props.asset;
     const card = useLoad(
-      async () => (await api.rpc("get_monacard_info", { assets: [props.asset] }))[0] ?? null,
+      async () => (await api.rpc("get_monacard_info", { assets: [name()] }))[0] ?? null,
     );
-    const ext = useLoad(() => api.rpc("get_asset_extended_info", { asset: props.asset }));
-    const history = useLoad(() =>
-      api.rpc("get_asset_history", { asset: props.asset, reverse: true }),
-    );
+    const ext = useLoad(() => api.rpc("get_asset_extended_info", { asset: name() }));
+    const history = useLoad(() => api.rpc("get_asset_history", { asset: name(), reverse: true }));
     const holders = useLoad(() =>
-      api.v2(`/v2/assets/${encodeURIComponent(props.asset)}/balances`, {
+      api.v2(`/v2/assets/${encodeURIComponent(name())}/balances`, {
         limit: 50,
         verbose: true,
         sort: "quantity:desc",

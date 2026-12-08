@@ -76,10 +76,13 @@ function chain(db: Db) {
     ev("ASSET_ISSUANCE", iss("PLAIN", { quantity: 1, description: "still plain" })),
     ev("ASSET_ISSUANCE", iss("XINFO", { quantity: 1, description: `ipfs://${CID2}/info.json` })),
   ]);
-  // XCARD stops being a card; an invalid issuance does not count
+  // XCARD stops being a card (a description change: quantity 0); an invalid issuance does not
+  // count; issuing more and locking with an empty description keep the card (REALCOIN.2026)
   apply(db, 12, [
-    ev("ASSET_ISSUANCE", iss("XCARD", { quantity: 1, description: "plain now" })),
+    ev("ASSET_ISSUANCE", iss("XCARD", { quantity: 0, description: "plain now" })),
     ev("ASSET_ISSUANCE", iss("DAMP", { quantity: 1, description: "x", status: "invalid: bad" })),
+    ev("ASSET_ISSUANCE", iss("DAMP", { quantity: 9, description: "" })),
+    ev("ASSET_ISSUANCE", iss("DAMP", { quantity: 0, description: "", locked: true })),
   ]);
 }
 
@@ -135,23 +138,22 @@ describe("monacard: index", () => {
     assert.equal(isKnownCid(db, `Qm${"b".repeat(44)}`), false);
   });
 
-  it("schema 7 builds the same rows from asset_history", () => {
+  it("schema 10 builds the same rows from asset_descriptions", () => {
     const db = setup();
     const old = new Database(":memory:");
     migrate(
       old,
       loadMigrations().filter((m) => m.version <= 6),
     );
-    for (const row of db.prepare("SELECT * FROM asset_history").all() as Record<
-      string,
-      unknown
-    >[]) {
-      const cols = Object.keys(row);
-      old
-        .prepare(
-          `INSERT INTO asset_history (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`,
-        )
-        .run(...Object.values(row));
+    for (const table of ["asset_history", "asset_descriptions"]) {
+      for (const row of db.prepare(`SELECT * FROM ${table}`).all() as Record<string, unknown>[]) {
+        const cols = Object.keys(row);
+        old
+          .prepare(
+            `INSERT INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`,
+          )
+          .run(...Object.values(row));
+      }
     }
     migrate(old);
     const q = "SELECT * FROM monacards ORDER BY event_index";
