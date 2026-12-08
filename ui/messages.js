@@ -3,7 +3,11 @@
  * the same keys to translate). Use t("key", { name: value }) in code and $t in templates.
  */
 export const ja = {
-  app: { title: "monapablock", subtitle: "Monaparty の API と市場データ" },
+  app: {
+    title: "monapablock",
+    subtitle: "Monaparty の API と市場データ",
+    features: "このサーバーの API と機能",
+  },
   nav: {
     home: "トップ",
     markets: "マーケット",

@@ -37,6 +37,7 @@ export interface Config {
   trustProxy: boolean;
   /** Paths that accept counterblock JSON-RPC requests. */
   rpcPaths: string[];
+  /** Access-Control-Allow-Origin of the JSON-RPC, the status and /v2/* (null: none). */
   corsAllowOrigin: string | null;
 
   quoteAssets: string[];
@@ -55,6 +56,8 @@ export interface Config {
   coreConcurrency: number;
   /** Requests per IP per window on /v2/* and /esplora/* (0 disables). Split across workers. */
   rateLimit: number;
+  /** Requests per IP per window on the counterblock JSON-RPC and status (0 disables). */
+  cbRateLimit: number;
   /** Always RATE_WINDOW_MS (30 seconds). */
   rateWindowMs: number;
   /** IPs never rate limited (core calling the Esplora adapter from the same host). */
@@ -111,6 +114,8 @@ export interface Config {
   thumbWidth: number;
   /** Size a thumbnail should stay under, in bytes (the WebP quality is lowered until it does). */
   thumbMaxBytes: number;
+  /** Send Access-Control-Allow-Origin: * on /esplora/ (other sites' scripts may read it). */
+  esploraCrossSite: boolean;
   /** Let other sites use /thumb/ (CORS, and requests marked Sec-Fetch-Site: cross-site). */
   thumbCrossSite: boolean;
   /** Requests per IP per window on /thumb/ (0 disables). Split across workers. */
@@ -189,6 +194,12 @@ function uiBase(env: Env, key: string, fallback: string | null): string | null {
   return v.endsWith("/") ? v : `${v}/`;
 }
 
+/** MB_CORS_ALLOW_ORIGIN: unset gives "*", "none" sends no CORS headers. */
+function corsOrigin(v: string | null): string | null {
+  if (v === null) return "*";
+  return v === "none" ? null : v;
+}
+
 /** The window of every rate limit (MB_RATE_LIMIT, MB_IPFS_RATE_LIMIT, MB_THUMB_RATE_LIMIT). */
 export const RATE_WINDOW_MS = 30_000;
 
@@ -221,7 +232,7 @@ export function loadConfig(env: Env = process.env): Config {
     workers: Math.max(1, int(env, "MB_WORKERS", 2)),
     trustProxy: bool(env, "MB_TRUST_PROXY", false),
     rpcPaths: list(env, "MB_RPC_PATHS", ["/api", "/api/"]),
-    corsAllowOrigin: optStr(env, "MB_CORS_ALLOW_ORIGIN") ?? "*",
+    corsAllowOrigin: corsOrigin(optStr(env, "MB_CORS_ALLOW_ORIGIN")),
     quoteAssets: list(env, "MB_QUOTE_ASSETS", DEFAULT_QUOTE_ASSETS),
     marketListQuoteAssets: list(
       env,
@@ -233,6 +244,7 @@ export function loadConfig(env: Env = process.env): Config {
     upstreamTimeoutMs: Math.max(1, int(env, "MB_UPSTREAM_TIMEOUT_MS", 30_000)),
     cacheEntries: int(env, "MB_CACHE_ENTRIES", 5000),
     rateLimit: Math.max(0, int(env, "MB_RATE_LIMIT", 30)),
+    cbRateLimit: Math.max(0, int(env, "MB_CB_RATE_LIMIT", 60)),
     rateWindowMs: RATE_WINDOW_MS,
     rateLimitExempt: list(env, "MB_RATE_LIMIT_EXEMPT", ["127.0.0.1", "::1", "::ffff:127.0.0.1"]),
     v2CacheBytes: Math.max(0, int(env, "MB_V2_CACHE_MB", 64)) * 1024 * 1024,
@@ -261,6 +273,7 @@ export function loadConfig(env: Env = process.env): Config {
     thumbWidth: Math.min(2000, Math.max(70, int(env, "MB_THUMB_WIDTH", 420))),
     thumbMaxBytes: Math.max(10, int(env, "MB_THUMB_MAX_KB", 100)) * 1024,
     thumbCrossSite: bool(env, "MB_THUMB_CROSS_SITE", true),
+    esploraCrossSite: bool(env, "MB_ESPLORA_CROSS_SITE", true),
     thumbRateLimit: Math.max(0, int(env, "MB_THUMB_RATE_LIMIT", 200)),
     thumbCacheBytes: Math.max(0, int(env, "MB_THUMB_CACHE_MB", 32)) * 1024 * 1024,
     ui: bool(env, "MB_UI", true),

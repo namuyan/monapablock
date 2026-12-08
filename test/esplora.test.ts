@@ -1,9 +1,24 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
+import Database from "better-sqlite3";
 import { AddrHandle } from "../src/addrindex/db.ts";
 import { scriptToAsm } from "../src/esplora/script.ts";
+import { openDb } from "../src/indexer/db.ts";
 import { pubkeyToAddress } from "../src/shared/address.ts";
-import { ADDR, addHistory, addUtxo, coreRoot, fixture, on, TIP, testApi } from "./helpers/api.ts";
+import {
+  ADDR,
+  addHistory,
+  addUtxo,
+  coreRoot,
+  fixture,
+  on,
+  rpc,
+  TIP,
+  testApi,
+} from "./helpers/api.ts";
 
 describe("script disassembly (Esplora style)", () => {
   it("formats P2PKH, OP_RETURN and pushes like rust-bitcoin", () => {
@@ -99,5 +114,59 @@ describe("Esplora adapter", () => {
     api.ctx.addr = new AddrHandle("/nonexistent/addrindex.db");
     const res = await api.app.inject({ method: "GET", url: `/esplora/address/${ADDR}/utxo` });
     assert.equal(res.statusCode, 503);
+  });
+});
+
+describe("serve without monapablock.db", () => {
+  it("serves Esplora, answers JSON-RPC 503 until index creates the database", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "mb-noindex-"));
+    try {
+      const api = testApi([coreRoot()], { MB_DATA_DIR: dir }, 2618003, {
+        indexDbFromDisk: true,
+      });
+      addUtxo(api.addrDb, ADDR, { txid: "66".repeat(32), vout: 0, value: 1000, height: 2618003 });
+      const utxo = await api.app.inject({ method: "GET", url: `/esplora/address/${ADDR}/utxo` });
+      assert.equal(utxo.statusCode, 200);
+      assert.equal(utxo.headers["access-control-allow-origin"], "*");
+      const r = await rpc(api, "get_chain_block_height");
+      assert.equal(r.status, 503);
+      assert.match(
+        String((r.body as { data: string }).data),
+        /index is not available: .*does not exist/,
+      );
+      const status = await api.app.inject({ method: "GET", url: "/api/" });
+      assert.equal(status.statusCode, 503);
+      const root = await api.app.inject({ method: "GET", url: "/" });
+      assert.match(root.body, /無効（index の DB 待ち）/);
+
+      // index creates it: served from the next request (retry interval 0 in tests)
+      const db = openDb(path.join(dir, "monapablock.db"));
+      db.prepare(
+        "INSERT INTO blocks (block_index, block_hash, previous_block_hash, block_time, event_count, first_event_index, last_event_index) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      ).run(TIP, "65d4".padEnd(64, "0"), null, 1796566303, 1, 1, 1);
+      db.close();
+      await new Promise((r) => setTimeout(r, 600)); // the tip is re-read every 0.5 s
+      const s2 = await api.app.inject({ method: "GET", url: "/api/" });
+      assert.equal(s2.statusCode, 200);
+      api.ctx.indexDb.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
+
+  it("an old schema stays 503", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "mb-noindex-"));
+    try {
+      const file = path.join(dir, "monapablock.db");
+      const old = new Database(file);
+      old.pragma("user_version = 1");
+      old.close();
+      const api = testApi([coreRoot()], { MB_DATA_DIR: dir }, TIP, { indexDbFromDisk: true });
+      const r = await rpc(api, "get_chain_block_height");
+      assert.equal(r.status, 503);
+      assert.match(String((r.body as { data: string }).data), /schema 1 does not match/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    }
   });
 });

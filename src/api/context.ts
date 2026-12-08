@@ -1,9 +1,10 @@
 import { AddrHandle } from "../addrindex/db.ts";
 import { CoreClient, type CoreInfo } from "../core-client/client.ts";
-import { type Db, lastBlock, openDb, type StoredBlock } from "../indexer/db.ts";
+import { type Db, lastBlock, type StoredBlock } from "../indexer/db.ts";
 import type { Config } from "../shared/config.ts";
 import type { Logger } from "../shared/log.ts";
 import { Lru, Semaphore } from "../shared/lru.ts";
+import { IndexDbHandle } from "./index-db.ts";
 import { BytesLru } from "./ipfs-proxy.ts";
 import { RateLimiter, ResponseCache } from "./protect.ts";
 import { JsonRpcClient, limitedFetch } from "./upstreams.ts";
@@ -22,7 +23,7 @@ export interface StateSnapshot {
  * most every `coreTtlMs`; the local tip at most every `tipTtlMs`.
  */
 export class StateTracker {
-  private readonly db: Db | null;
+  private readonly db: () => Db | null;
   private readonly core: CoreClient;
   private readonly coreTtlMs: number;
   private readonly tipTtlMs: number;
@@ -34,7 +35,7 @@ export class StateTracker {
   private tipAt = 0;
   private tip: StoredBlock | null = null;
 
-  constructor(db: Db | null, core: CoreClient, coreTtlMs = 2000, tipTtlMs = 500) {
+  constructor(db: () => Db | null, core: CoreClient, coreTtlMs = 2000, tipTtlMs = 500) {
     this.db = db;
     this.core = core;
     this.coreTtlMs = coreTtlMs;
@@ -43,8 +44,9 @@ export class StateTracker {
 
   localTip(): StoredBlock | null {
     const now = Date.now();
-    if (this.db && now - this.tipAt >= this.tipTtlMs) {
-      this.tip = lastBlock(this.db);
+    if (now - this.tipAt >= this.tipTtlMs) {
+      const db = this.db();
+      this.tip = db === null ? null : lastBlock(db);
       this.tipAt = now;
     }
     return this.tip;
@@ -138,7 +140,9 @@ export class BlockCache {
 export interface ApiContext {
   config: Config;
   log: Logger;
-  db: Db | null;
+  /** monapablock.db (read-only), or null until `index` has created it (see indexDb.lastError). */
+  readonly db: Db | null;
+  indexDb: IndexDbHandle;
   core: CoreClient;
   /** fetch limited to `coreConcurrency` concurrent requests to core (shared by the /v2 proxy). */
   coreFetch: typeof fetch;
@@ -152,6 +156,8 @@ export interface ApiContext {
   cache: BlockCache;
   /** Per-IP limit for /v2/* and /esplora/* (this worker's share). */
   rateLimiter: RateLimiter;
+  /** Per-IP limit for the counterblock JSON-RPC and status (this worker's share). */
+  cbRateLimiter: RateLimiter;
   /** Cache of proxied /v2 GET responses. */
   v2Cache: ResponseCache;
   /** Immutable data (confirmed transactions), kept across blocks. */
@@ -170,8 +176,10 @@ export interface ApiContext {
 }
 
 export interface ContextOptions {
-  /** Open the database read-only (default true); pass null to run without one (tests). */
+  /** Use this database (tests; null: none); by default MB_DATA_DIR/monapablock.db once it exists. */
   db?: Db | null;
+  /** How often to retry opening monapablock.db (default 10 s). */
+  indexDbRetryMs?: number;
   fetch?: typeof fetch;
   /** Use this address index instead of opening MB_DATA_DIR/addrindex.db (tests). */
   addr?: AddrHandle;
@@ -190,12 +198,17 @@ export function createContext(
     timeoutMs: config.upstreamTimeoutMs,
     fetch: coreFetch,
   });
-  const db = options.db === undefined ? openDb(config.dbPath, { readonly: true }) : options.db;
-  const state = new StateTracker(db, core);
+  const indexDb = new IndexDbHandle(config.dbPath, options.indexDbRetryMs ?? 10_000, options.db);
+  const state = new StateTracker(() => indexDb.get(), core);
+  // caches follow the indexed tip; without monapablock.db they expire every 10 seconds instead
+  const generation = () => state.localTip()?.block_index ?? -Math.floor(Date.now() / 10_000);
   return {
     config,
     log,
-    db,
+    get db() {
+      return indexDb.get();
+    },
+    indexDb,
     core,
     coreFetch,
     coreRpc: config.coreRpcUrl
@@ -206,17 +219,18 @@ export function createContext(
       : null,
     addr: options.addr ?? new AddrHandle(config.addrDbPath),
     state,
-    cache: new BlockCache(config.cacheEntries, () => state.localTip()?.block_index ?? null),
+    cache: new BlockCache(config.cacheEntries, generation),
     rateLimiter: new RateLimiter(
       config.rateLimit > 0 ? Math.max(1, Math.ceil(config.rateLimit / config.workers)) : 0,
       config.rateWindowMs,
       config.rateLimitExempt,
     ),
-    v2Cache: new ResponseCache(
-      config.v2CacheBytes,
-      512 * 1024,
-      () => state.localTip()?.block_index ?? null,
+    cbRateLimiter: new RateLimiter(
+      config.cbRateLimit > 0 ? Math.max(1, Math.ceil(config.cbRateLimit / config.workers)) : 0,
+      config.rateWindowMs,
+      config.rateLimitExempt,
     ),
+    v2Cache: new ResponseCache(config.v2CacheBytes, 512 * 1024, generation),
     txCache: new Lru(20_000),
     ipfsRateLimiter: new RateLimiter(
       config.ipfsRateLimit > 0 ? Math.max(1, Math.ceil(config.ipfsRateLimit / config.workers)) : 0,

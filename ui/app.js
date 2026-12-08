@@ -93,7 +93,9 @@ const App = {
   <main>
     <component :is="route.page" v-bind="route.props" :key="route.key" />
   </main>
-  <footer class="muted small">monapablock {{ store.config.version }}・{{ $t("app.subtitle") }}</footer>`,
+  <footer class="muted small">
+    monapablock {{ store.config.version }}・{{ $t("app.subtitle") }}・<a :href="(store.config.api_base || '').replace(//+$/, '') + '/'">{{ $t("app.features") }}</a>
+  </footer>`,
 };
 
 await loadConfig();

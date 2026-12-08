@@ -61,6 +61,7 @@ export function openDb(file: string, options: OpenOptions = {}): Db {
   else {
     const v = userVersion(db);
     if (v !== SCHEMA_VERSION) {
+      db.close();
       throw new Error(
         `database schema ${v} does not match ${SCHEMA_VERSION}; run the indexer first`,
       );

@@ -11,7 +11,7 @@ import { addressToScript } from "../shared/address.ts";
 import { stringifyJson } from "../shared/json.ts";
 import { type ApiContext, isCaughtUp, isCoreCaughtUp } from "./context.ts";
 import { ipfsHandler } from "./ipfs-proxy.ts";
-import { handleRpc, type MethodDef, RpcError } from "./jsonrpc.ts";
+import { handleRpc, indexUnavailable, type MethodDef, RpcError } from "./jsonrpc.ts";
 import { buildMethods } from "./methods/index.ts";
 import { isCacheableV2 } from "./protect.ts";
 import { registerRoot } from "./root.ts";
@@ -175,31 +175,47 @@ async function proxyV2(ctx: ApiContext, req: FastifyRequest, reply: FastifyReply
   }
 }
 
-/** Per-IP limit for the routes that reach core or indexd for every request. */
+/**
+ * Per-IP limits (per 30 seconds): /v2/* and /esplora/* (MB_RATE_LIMIT), and the counterblock
+ * JSON-RPC and status on MB_RPC_PATHS (MB_CB_RATE_LIMIT). /ipfs/ and /thumb/ count in their
+ * handlers.
+ */
 function rateLimitHook(ctx: ApiContext) {
+  const rpcPaths = new Set(ctx.config.rpcPaths);
   return async (req: FastifyRequest, reply: FastifyReply) => {
     if (req.method === "OPTIONS") return;
     const path = req.url;
+    const pathname = path.split("?")[0] ?? path;
+    let limiter: typeof ctx.rateLimiter;
+    let limit: number;
+    let rpc = false;
     if (
-      !(
-        path === "/v2" ||
-        path.startsWith("/v2/") ||
-        path.startsWith("/v2?") ||
-        path.startsWith("/esplora/")
-      )
+      path === "/v2" ||
+      path.startsWith("/v2/") ||
+      path.startsWith("/v2?") ||
+      path.startsWith("/esplora/")
     ) {
+      limiter = ctx.rateLimiter;
+      limit = ctx.config.rateLimit;
+    } else if (rpcPaths.has(pathname)) {
+      limiter = ctx.cbRateLimiter;
+      limit = ctx.config.cbRateLimit;
+      rpc = true;
+    } else {
       return;
     }
-    const d = ctx.rateLimiter.check(req.ip);
+    const d = limiter.check(req.ip);
     if (!d) return;
-    reply.header("x-ratelimit-limit", ctx.config.rateLimit);
+    reply.header("x-ratelimit-limit", limit);
     reply.header("x-ratelimit-reset", d.resetSeconds);
     if (!d.allowed) {
       reply.header("retry-after", d.resetSeconds);
       cors(ctx, reply);
-      return json(reply, 429, {
-        error: `Too many requests: ${ctx.config.rateLimit} per ${ctx.config.rateWindowMs / 1000} seconds`,
-      });
+      const message = `Too many requests: ${limit} per ${ctx.config.rateWindowMs / 1000} seconds`;
+      if (rpc && req.method === "POST") {
+        return json(reply, 429, { jsonrpc: "2.0", error: { code: -32000, message }, id: null });
+      }
+      return json(reply, 429, { error: message });
     }
   };
 }
@@ -248,6 +264,12 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
   app.removeAllContentTypeParsers();
   app.addContentTypeParser("*", { parseAs: "string" }, (_req, body, done) => done(null, body));
 
+  // CORS of the Esplora adapter (MB_ESPLORA_CROSS_SITE), set before the limit so a 429 has it too
+  if (ctx.config.esploraCrossSite) {
+    app.addHook("onRequest", async (req, reply) => {
+      if (req.url.startsWith("/esplora/")) reply.header("Access-Control-Allow-Origin", "*");
+    });
+  }
   app.addHook("onRequest", rateLimitHook(ctx));
   // an API and its demo pages: nothing here is for search engines (mainnet included)
   app.addHook("onSend", async (_req, reply, payload) => {
@@ -268,7 +290,7 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
     });
     app.get(path, async (_req, reply) => {
       cors(ctx, reply);
-      const { status, body } = await statusJson(ctx);
+      const { status, body } = indexUnavailable(ctx) ?? (await statusJson(ctx));
       return json(reply, status, body);
     });
     app.post(path, async (req, reply) => {

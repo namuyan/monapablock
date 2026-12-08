@@ -316,6 +316,7 @@ describe("protection of core (rate limit and /v2 cache)", () => {
   it("limits /v2 per IP, exempts loopback and leaves JSON-RPC alone", async () => {
     const api = testApi([coreRoot(), on("core", "/v2/assets", { result: [] })], {
       MB_RATE_LIMIT: "3",
+      MB_CB_RATE_LIMIT: "0",
       MB_WORKERS: "1",
     });
     const get = (ip: string) =>
@@ -335,6 +336,32 @@ describe("protection of core (rate limit and /v2 cache)", () => {
       });
       assert.equal(r.statusCode, 200);
     }
+  });
+
+  it("limits the counterblock JSON-RPC separately (MB_CB_RATE_LIMIT)", async () => {
+    const api = testApi([coreRoot()], { MB_CB_RATE_LIMIT: "2", MB_WORKERS: "1" });
+    const post = () =>
+      api.app.inject({
+        method: "POST",
+        url: "/api/",
+        remoteAddress: "203.0.113.7",
+        payload: '{"jsonrpc":"2.0","id":1,"method":"is_ready","params":{}}',
+      });
+    assert.equal((await post()).statusCode, 200);
+    assert.equal((await post()).statusCode, 200);
+    const limited = await post();
+    assert.equal(limited.statusCode, 429);
+    assert.equal(limited.headers["access-control-allow-origin"], "*");
+    assert.deepEqual(JSON.parse(limited.body).error.code, -32000);
+    // /v2 has its own count
+    const v2 = await api.app.inject({ method: "GET", url: "/v2/", remoteAddress: "203.0.113.7" });
+    assert.equal(v2.statusCode, 200);
+  });
+
+  it("MB_CORS_ALLOW_ORIGIN=none sends no CORS headers", async () => {
+    const api = testApi([coreRoot()], { MB_CORS_ALLOW_ORIGIN: "none" });
+    const r = await api.app.inject({ method: "GET", url: "/api/" });
+    assert.equal(r.headers["access-control-allow-origin"], undefined);
   });
 
   it("splits the limit across workers", async () => {

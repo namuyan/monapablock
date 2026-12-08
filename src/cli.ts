@@ -198,7 +198,7 @@ async function serveWorker(): Promise<number> {
   const app = buildServer(ctx);
   const stop = async () => {
     await app.close();
-    ctx.db?.close();
+    ctx.indexDb.close();
     ctx.addr.close();
     process.exit(0);
   };

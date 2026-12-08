@@ -16,6 +16,8 @@ export interface Feature {
   cors: string | null;
   /** requests per IP per 30 seconds, or null (not limited) */
   rateLimit: number | null;
+  /** why it is off for now (shown with 無効) */
+  waiting?: string;
 }
 
 export function features(ctx: ApiContext): Feature[] {
@@ -23,30 +25,34 @@ export function features(ctx: ApiContext): Feature[] {
   const limit = (n: number) => (n > 0 ? n : null);
   const rpc = c.rpcPaths[0] ?? "/api/";
   const cors = c.corsAllowOrigin;
+  const indexed = ctx.db !== null;
+  const waiting = indexed ? undefined : "index の DB 待ち";
   return [
     {
       id: "rpc",
       path: `${rpc} (POST)`,
       label: "JSON-RPC 2.0（counterblock 互換のメソッド）",
-      enabled: true,
+      enabled: indexed,
       cors,
-      rateLimit: null,
+      rateLimit: limit(c.cbRateLimit),
+      waiting,
     },
     {
       id: "status",
       path: `${rpc} (GET)`,
       label: "サーバーの状態（JSON）",
-      enabled: true,
+      enabled: indexed,
       cors,
-      rateLimit: null,
+      rateLimit: limit(c.cbRateLimit),
+      waiting,
     },
     {
       id: "v1",
       path: `${rpc} proxy_to_counterpartyd`,
       label: "counterparty-core の API v1 への中継",
-      enabled: c.coreRpcUrl !== null,
+      enabled: c.coreRpcUrl !== null && indexed,
       cors,
-      rateLimit: null,
+      rateLimit: limit(c.cbRateLimit),
     },
     {
       id: "v2",
@@ -61,7 +67,7 @@ export function features(ctx: ApiContext): Feature[] {
       path: "/esplora/address/<address>/…",
       label: "Esplora 形式のアドレスの UTXO・取引（addrindex）",
       enabled: ctx.addr.get() !== null,
-      cors: null,
+      cors: c.esploraCrossSite ? "*" : null,
       rateLimit: limit(c.rateLimit),
     },
     {
@@ -106,7 +112,7 @@ export function rootHtml(ctx: ApiContext): string {
     .map((f) => {
       const path = f.enabled && f.id === "ui" ? `<a href="/ui/">${esc(f.path)}</a>` : esc(f.path);
       return `<tr><td><code>${path}</code></td><td>${esc(f.label)}</td>
-<td class="${f.enabled ? "on" : "off"}">${f.enabled ? "有効" : "無効"}</td>
+<td class="${f.enabled ? "on" : "off"}">${f.enabled ? "有効" : f.waiting ? `無効（${esc(f.waiting)}）` : "無効"}</td>
 <td><code>${f.cors === null ? "なし" : esc(f.cors)}</code></td>
 <td>${f.rateLimit === null ? "なし" : `${f.rateLimit} 回／30 秒`}</td></tr>`;
     })
@@ -141,6 +147,7 @@ ${rows}
 </tbody>
 </table>
 <p class="muted">CORS が「なし」のものは、他のサイトのスクリプトからは読めません（サーバー間や同じサイトからは使えます）。</p>
+<p class="muted">ソースコード: <a href="https://github.com/namuyan/monapablock">github.com/namuyan/monapablock</a>（MIT）</p>
 </body>
 </html>
 `;

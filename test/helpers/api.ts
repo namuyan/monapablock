@@ -109,7 +109,12 @@ export function addPubkey(db: AddrDb, address: string, pubkey: string): void {
   );
 }
 
-export function testApi(routes: Route[], env: Record<string, string> = {}, tip = TIP): TestApi {
+export function testApi(
+  routes: Route[],
+  env: Record<string, string> = {},
+  tip = TIP,
+  options: { indexDbFromDisk?: boolean } = {},
+): TestApi {
   const config = loadConfig({
     MB_NETWORK: "mainnet",
     MB_CORE_URL: "http://core",
@@ -126,7 +131,7 @@ export function testApi(routes: Route[], env: Record<string, string> = {}, tip =
     .run(tip, Buffer.from("a0".padEnd(64, "0"), "hex"), 1796566300);
   const seen: string[] = [];
   const ctx = createContext(config, createLogger("silent", "test"), "0.0.0-test", {
-    db,
+    ...(options.indexDbFromDisk ? { indexDbRetryMs: 0 } : { db }),
     fetch: stubFetch(routes, seen),
     addr: new AddrHandle(":memory:", 10_000, new AddrReader(addrDb)),
   });

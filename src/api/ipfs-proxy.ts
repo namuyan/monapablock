@@ -151,7 +151,12 @@ export async function ipfsHandler(ctx: ApiContext, req: FastifyRequest, reply: F
       `Too many requests: ${cfg.ipfsRateLimit} per ${cfg.rateWindowMs / 1000} seconds`,
     );
   }
-  if (ctx.db === null || !isKnownCid(ctx.db, cid)) return plain(reply, 404, "Unknown CID");
+  const db = ctx.db;
+  if (db === null) {
+    // the CIDs on the chain are known from monapablock.db only
+    return plain(reply, 503, `index is not available: ${ctx.indexDb.lastError ?? "unknown"}`);
+  }
+  if (!isKnownCid(db, cid)) return plain(reply, 404, "Unknown CID");
   const arg = path === "" ? cid : `${cid}/${path}`;
   const etag = `"${arg}"`;
   reply.header("ETag", etag);

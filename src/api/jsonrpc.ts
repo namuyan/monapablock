@@ -59,12 +59,27 @@ export const NOT_CAUGHT_UP: RpcResponse = {
   },
 };
 
+/** monapablock.db is missing or has another schema (`index` has not run yet): HTTP 503. */
+export function indexUnavailable(ctx: ApiContext): RpcResponse | null {
+  if (ctx.db !== null) return null;
+  return {
+    status: 503,
+    body: {
+      message: "Server error",
+      data: `index is not available: ${ctx.indexDb.lastError ?? "unknown"}`,
+      code: -32000,
+    },
+  };
+}
+
 export async function handleRpc(
   rawBody: string,
   methods: ReadonlyMap<string, MethodDef>,
   ctx: ApiContext,
   req: RequestInfo,
 ): Promise<RpcResponse> {
+  const unavailable = indexUnavailable(ctx);
+  if (unavailable) return unavailable;
   if (!isCaughtUp(await ctx.state.snapshot())) return NOT_CAUGHT_UP;
 
   let request: Json;
