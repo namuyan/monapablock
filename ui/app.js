@@ -55,6 +55,12 @@ addEventListener("hashchange", () => {
 
 const App = {
   data: () => ({ route, store, q: "" }),
+  computed: {
+    /** monapablock's own page (/), also when this UI is a copy on another host (api_base) */
+    rootUrl() {
+      return `${(store.config.api_base ?? "").replace(/\/+$/, "")}/`;
+    },
+  },
   methods: {
     search() {
       const c = classifyInput(this.q, store.config.network);
@@ -94,7 +100,7 @@ const App = {
     <component :is="route.page" v-bind="route.props" :key="route.key" />
   </main>
   <footer class="muted small">
-    monapablock {{ store.config.version }}・{{ $t("app.subtitle") }}・<a :href="(store.config.api_base || '').replace(//+$/, '') + '/'">{{ $t("app.features") }}</a>
+    monapablock {{ store.config.version }}・{{ $t("app.subtitle") }}・<a :href="rootUrl">{{ $t("app.features") }}</a>
   </footer>`,
 };
 
