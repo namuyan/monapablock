@@ -55,6 +55,18 @@ export function thumbUrl(cid, base) {
 }
 
 /**
+ * The tags of a card's "tag" text: separated by half-width commas and spaces (tabs and line
+ * breaks too), empty ones dropped, each once, in order. Full-width "、" and "　" do not
+ * separate. get_monacards' tag filter uses the same rule.
+ * @param {string|null|undefined} tag
+ * @returns {string[]}
+ */
+export function splitTags(tag) {
+  if (typeof tag !== "string") return [];
+  return [...new Set(tag.split(/[,\x20\t\r\n]+/).filter((t) => t !== ""))];
+}
+
+/**
  * Tags of the cards a keyword finds that contain the typed text, most used first. This uses
  * get_monacards (no API of its own): pass the cards get_monacards returns for
  * { keyword: typed, limit: 100 }; the suggestions come from those (the newest matches).
@@ -66,8 +78,8 @@ export function collectTags(cards, typed, max = 15) {
   const key = typed.toLowerCase();
   const count = new Map();
   for (const c of cards) {
-    if (typeof c.tag === "string" && c.tag !== "" && c.tag.toLowerCase().includes(key)) {
-      count.set(c.tag, (count.get(c.tag) ?? 0) + 1);
+    for (const tag of splitTags(c.tag)) {
+      if (tag.toLowerCase().includes(key)) count.set(tag, (count.get(tag) ?? 0) + 1);
     }
   }
   return [...count]

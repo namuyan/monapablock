@@ -14,6 +14,7 @@ import {
   knownCids,
   parseMonacardObject,
   splitIpfsUrl,
+  splitTags,
 } from "../src/shared/monacard.ts";
 import { coreRoot, rpc, testApi } from "./helpers/api.ts";
 
@@ -24,7 +25,7 @@ const DAMP_DESC = JSON.stringify({
     name: "アスモナちゃん",
     owner: "namuyan",
     desc: "マスコット",
-    tag: "DeAskMona",
+    tag: "DeAskMona, モナ キャラ",
     cid: DAMP_CID,
     ver: "2",
   },
@@ -61,6 +62,15 @@ function iss(asset: string, o: Record<string, Json>): Record<string, Json> {
     ...o,
   };
 }
+
+describe("monacard: tags", () => {
+  it("splits on half-width commas and spaces only", () => {
+    assert.deepEqual(splitTags("a,b c,,  a\td\n"), ["a", "b", "c", "d"]);
+    assert.deepEqual(splitTags("モナコイン　ちゃん、秋"), ["モナコイン　ちゃん、秋"]);
+    assert.deepEqual(splitTags(", "), []);
+    assert.deepEqual(splitTags(null), []);
+  });
+});
 
 function chain(db: Db) {
   apply(db, 10, [
@@ -251,15 +261,25 @@ describe("monacard: API", () => {
         name: "アスモナちゃん",
         owner: "namuyan",
         desc: "マスコット",
-        tag: "DeAskMona",
+        tag: "DeAskMona, モナ キャラ",
         cid: DAMP_CID,
         ver: "2",
         block_index: 10,
         pin_status: null,
       },
     ]);
-    const list = await rpc(t, "get_monacards", { tag: "DeAskMona" });
-    assert.equal((list.body.result as { total: number }).total, 1);
+    // tags are separated by half-width commas and spaces; a card needs every tag asked for
+    for (const [tag, n] of [
+      ["DeAskMona", 1],
+      ["キャラ", 1],
+      ["モナ,DeAskMona", 1],
+      ["DeAskMona, モナ キャラ", 1],
+      ["DeAsk", 0],
+      ["モナ キャラ,nope", 0],
+    ] as const) {
+      const list = await rpc(t, "get_monacards", { tag });
+      assert.equal((list.body.result as { total: number }).total, n, tag);
+    }
     for (const keyword of ["アスモナ", "deaskmona", "damp", "マスコット"]) {
       const k = await rpc(t, "get_monacards", { keyword });
       assert.equal((k.body.result as { total: number }).total, 1, keyword);

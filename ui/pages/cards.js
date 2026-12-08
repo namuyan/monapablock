@@ -36,9 +36,13 @@ export default {
     const tagHints = ref([]);
     const hintCache = new Map();
     let timer = null;
+    // suggestions for the tag being typed (the text after the last comma or space); the
+    // tags before it are kept in front of each suggestion
     const suggest = (typed) => {
       clearTimeout(timer);
-      const v = typed.trim();
+      const m = /^(.*[,\x20\t])?([^,\x20\t]*)$/s.exec(typed.trimStart());
+      const head = m?.[1] ?? "";
+      const v = m?.[2] ?? "";
       if (v === "") {
         tagHints.value = [];
         return;
@@ -53,7 +57,7 @@ export default {
             return; // suggestions are optional
           }
         }
-        tagHints.value = hintCache.get(key);
+        tagHints.value = hintCache.get(key).map((t) => head + t);
       }, 300);
     };
     return { list, filter, params, store, since, tagHints, suggest };

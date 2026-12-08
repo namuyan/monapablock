@@ -362,5 +362,9 @@ describe("cards: tag suggestions", () => {
     ];
     assert.deepEqual(collectTags(cards, "mona"), ["Monacard", "DeAskMona", "monacard"]);
     assert.deepEqual(collectTags(cards, "xyz"), []);
+    // each tag of "a,b c" counts on its own
+    const multi = [{ tag: "Monacard,Art" }, { tag: "art monacard Monacard" }, { tag: "Monacard" }];
+    assert.deepEqual(collectTags(multi, "mona"), ["Monacard", "monacard"]);
+    assert.deepEqual(new Set(collectTags(multi, "art")), new Set(["Art", "art"]));
   });
 });

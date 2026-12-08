@@ -143,7 +143,7 @@ export const ja = {
     searchHint: "それより前のカードは検索するか、https://card.mona.jp で探してください。",
     noImage: "画像の表示は設定されていません（MB_UI_THUMB_BASE）",
     noThumb: "縮小画像の準備中",
-    tagHint: "タグの候補",
+    tagHint: "タグの候補。コンマか空白で区切ると、そのタグを全部持つカードを探します",
   },
   tx: {
     title: "トランザクションを読む",

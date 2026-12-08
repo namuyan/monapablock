@@ -1,5 +1,5 @@
 import { api, store, useLoad } from "../components.js";
-import { ipfsUrl, parseMonacard } from "../lib/monacard.js";
+import { ipfsUrl, parseMonacard, splitTags } from "../lib/monacard.js";
 
 /**
  * One asset: get_assets_info, get_monacard_info, get_asset_extended_info, get_asset_history
@@ -36,7 +36,7 @@ export default {
       // MONA and XMP have no issuance history (counterblock answers KeyError)
       if (!["MONA", "XMP"].includes(info.data.asset)) history.run();
     });
-    return { info, card, ext, history, holders, since, parseMonacard, ipfsUrl, store };
+    return { info, card, ext, history, holders, since, parseMonacard, ipfsUrl, splitTags, store };
   },
   template: `
   <section>
@@ -49,7 +49,7 @@ export default {
             <figcaption>
               <strong>{{ c.name }}</strong><br>
               <span class="muted">{{ $t("asset.cardOwner") }}: {{ c.owner }}</span><br>
-              <a v-if="c.tag" :href="'#/cards?tag=' + encodeURIComponent(c.tag)" class="badge">{{ c.tag }}</a>
+              <template v-for="t in splitTags(c.tag)" :key="t"><a :href="'#/cards?tag=' + encodeURIComponent(t)" class="badge">{{ t }}</a> </template>
               <p>{{ c.desc }}</p>
               <p class="muted small">
                 CID <code>{{ c.cid }}</code><br>{{ $t("asset.pin") }}: {{ c.pin_status ?? "-" }}

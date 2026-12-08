@@ -47,6 +47,16 @@ export function toMonacard(card: Record<string, unknown>): Monacard {
   };
 }
 
+/**
+ * The tags of a card's "tag" text: separated by half-width commas and spaces (tabs and line
+ * breaks too), empty ones dropped, each once, in order. Full-width "、" and "　" do not
+ * separate. Same rule as splitTags in ui/lib/monacard.js.
+ */
+export function splitTags(tag: string | null): string[] {
+  if (tag === null) return [];
+  return [...new Set(tag.split(/[,\x20\t\r\n]+/).filter((t) => t !== ""))];
+}
+
 // CIDv0 (base58btc sha2-256) and CIDv1 in base32 (b…), base58btc (z…) or base36 (k…)
 const CID_RE =
   /^(Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{50,120}|z[1-9A-HJ-NP-Za-km-z]{40,120}|k[0-9a-z]{40,120})$/;

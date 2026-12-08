@@ -1,5 +1,11 @@
 import type { Json } from "../../shared/json.ts";
-import { type CardRow, currentCard, currentCards, toMonacard } from "../../shared/monacard.ts";
+import {
+  type CardRow,
+  currentCard,
+  currentCards,
+  splitTags,
+  toMonacard,
+} from "../../shared/monacard.ts";
 import type { ApiContext } from "../context.ts";
 import { type MethodDef, RpcError } from "../jsonrpc.ts";
 import { db } from "./dex.ts";
@@ -66,7 +72,9 @@ function getMonacardInfo(ctx: ApiContext, p: Record<string, Json>): CardOut[] {
 }
 
 async function getMonacards(ctx: ApiContext, p: Record<string, Json>) {
-  const tag = asOptString(p.tag, "tag");
+  // one tag, or several separated like a card's tags (a card must have all of them)
+  const tagText = asOptString(p.tag, "tag");
+  const tags = tagText === null ? [] : splitTags(tagText);
   const keyword = asOptString(p.keyword, "keyword")?.toLowerCase() ?? null;
   const owner = asOptString(p.owner, "owner");
   const limit = asInt(p.limit, "limit", 100);
@@ -86,12 +94,12 @@ async function getMonacards(ctx: ApiContext, p: Record<string, Json>) {
         .filter((v) => v !== null && v !== undefined)
         .join("\n")
         .toLowerCase();
-      return { row: r, card, text };
+      return { row: r, card, text, tags: new Set(splitTags(card.tag)) };
     }),
   );
   const hits = all.filter(
     (c) =>
-      (tag === null || c.card.tag === tag) &&
+      tags.every((t) => c.tags.has(t)) &&
       (owner === null || c.card.owner === owner) &&
       (keyword === null || c.text.includes(keyword)),
   );
