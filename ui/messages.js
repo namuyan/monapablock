@@ -105,11 +105,14 @@ export const ja = {
   },
   cards: {
     title: "モナカード",
+    keyword: "キーワード",
     tag: "タグ",
     owner: "作者",
-    filter: "絞り込み",
+    filter: "検索",
     clear: "解除",
-    count: "{n} 枚",
+    found: "{n} 枚見つかりました",
+    latest: "最新の {n} 枚（全 {total} 枚）",
+    searchHint: "それより前のカードはキーワード・タグ・作者で検索してください",
     noImage: "画像の表示は設定されていません（MB_UI_IPFS_GATEWAY）",
   },
   tx: {
@@ -143,6 +146,9 @@ export const ja = {
     send: "送信",
     result: "応答",
     badJson: "params が JSON ではありません",
+    arg: "引数",
+    default: "既定値",
+    required: "必須",
   },
 };
 

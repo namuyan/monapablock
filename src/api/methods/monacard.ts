@@ -67,19 +67,33 @@ function getMonacardInfo(ctx: ApiContext, p: Record<string, Json>): CardOut[] {
 
 async function getMonacards(ctx: ApiContext, p: Record<string, Json>) {
   const tag = asOptString(p.tag, "tag");
+  const keyword = asOptString(p.keyword, "keyword")?.toLowerCase() ?? null;
   const owner = asOptString(p.owner, "owner");
   const limit = asInt(p.limit, "limit", 100);
   const offset = asInt(p.offset, "offset", 0);
   if (limit < 1 || limit > MAX_LIMIT) throw new RpcError(`limit must be 1 to ${MAX_LIMIT}`);
   if (offset < 0) throw new RpcError("offset must not be negative");
   const all = await ctx.cache.get("monacards", async () =>
-    currentCards(db(ctx)).map((r) => ({
-      row: r,
-      card: toMonacard(JSON.parse(r.card as string) as Record<string, unknown>),
-    })),
+    currentCards(db(ctx)).map((r) => {
+      const card = toMonacard(JSON.parse(r.card as string) as Record<string, unknown>);
+      const longname = (
+        db(ctx).prepare("SELECT asset_longname FROM assets WHERE asset = ?").get(r.asset) as
+          | { asset_longname: string | null }
+          | undefined
+      )?.asset_longname;
+      // what a keyword is matched against (case-insensitive)
+      const text = [r.asset, longname, card.name, card.desc, card.tag, card.owner]
+        .filter((v) => v !== null && v !== undefined)
+        .join("\n")
+        .toLowerCase();
+      return { row: r, card, text };
+    }),
   );
   const hits = all.filter(
-    (c) => (tag === null || c.card.tag === tag) && (owner === null || c.card.owner === owner),
+    (c) =>
+      (tag === null || c.card.tag === tag) &&
+      (owner === null || c.card.owner === owner) &&
+      (keyword === null || c.text.includes(keyword)),
   );
   return {
     total: hits.length,
@@ -94,7 +108,7 @@ export const monacardMethods: Record<string, MethodDef> = {
     fn: (p, ctx) => getMonacardInfo(ctx, p),
   },
   get_monacards: {
-    params: ["tag", "owner", "limit", "offset"],
+    params: ["keyword", "tag", "owner", "limit", "offset"],
     fn: (p, ctx) => getMonacards(ctx, p),
   },
 };

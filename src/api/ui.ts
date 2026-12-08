@@ -71,6 +71,7 @@ export function uiConfig(ctx: ApiContext) {
     v2: ctx.config.v2Proxy,
     ipfs_gateway: ctx.config.uiIpfsGateway,
     quote_assets: ctx.config.quoteAssets,
+    cards_browse: ctx.config.uiCardsBrowse,
   };
 }
 

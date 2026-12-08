@@ -236,7 +236,7 @@ export const CardImage = {
     },
   },
   template: `
-    <img v-if="src && !failed" :src="src" :alt="alt" loading="lazy" class="card-img" @error="failed = true">
+    <img v-if="src && !failed" :src="src" :alt="alt" width="560" height="800" loading="lazy" decoding="async" class="card-img" @error="failed = true">
     <div v-else class="card-img placeholder" :title="cid"><code>{{ cid?.slice(0, 12) }}…</code></div>`,
 };
 

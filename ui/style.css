@@ -341,9 +341,11 @@ figure.card p {
   margin: 0.4rem 0 0;
 }
 .card-img {
+  /* Monacard images are 560×800, 840×1200 or 1260×1800 (7:10): one box for all */
   display: block;
   width: 100%;
-  aspect-ratio: 1 / 1.4;
+  height: auto;
+  aspect-ratio: 7 / 10;
   object-fit: contain;
   background: var(--soft);
   border: 1px solid var(--line);
@@ -359,8 +361,18 @@ ul.cards {
   list-style: none;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 1rem;
+}
+@media (max-width: 60rem) {
+  ul.cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 30rem) {
+  ul.cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 ul.cards a {
   display: grid;

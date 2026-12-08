@@ -103,6 +103,7 @@ describe("ui serving", () => {
     assert.equal(again.statusCode, 304);
     const cfg = await t.app.inject({ method: "GET", url: "/ui/config.json" });
     assert.equal(JSON.parse(cfg.body).ipfs_gateway, "https://gw.example.org/ipfs/");
+    assert.equal(JSON.parse(cfg.body).cards_browse, false);
     for (const url of ["/ui/%2e%2e/package.json", "/ui/..%2fpackage.json", "/ui/nope.js"]) {
       const r = await t.app.inject({ method: "GET", url });
       assert.equal(r.statusCode, 404, url);

@@ -1,7 +1,7 @@
 import { api, useLoad } from "../components.js";
 import { parseJson } from "../lib/json.js";
 import { t } from "../messages.js";
-import { reactive } from "../vendor/vue.esm-browser.prod.js";
+import { reactive, ref } from "../vendor/vue.esm-browser.prod.js";
 
 const EXAMPLES = {
   is_ready: {},
@@ -17,6 +17,35 @@ const EXAMPLES = {
   get_chain_address_info: { addresses: ["MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi"], with_uxtos: true },
   get_transaction_stats: {},
 };
+
+/** Used when core's /v2/routes cannot be read. */
+const V2_FALLBACK = [
+  "/v2/",
+  "/v2/blocks",
+  "/v2/blocks/last",
+  "/v2/blocks/<int:block_index>",
+  "/v2/transactions/<tx_hash>",
+  "/v2/transactions/info",
+  "/v2/transactions/unpack",
+  "/v2/addresses/<address>/balances",
+  "/v2/addresses/<address>/transactions",
+  "/v2/assets",
+  "/v2/assets/<asset>",
+  "/v2/assets/<asset>/balances",
+  "/v2/orders",
+  "/v2/dispensers",
+  "/v2/events",
+];
+
+/** core's API v2 routes ({ path: { description, args } }), read once per page load. */
+let routesPromise = null;
+function loadRoutes() {
+  routesPromise ??= api
+    .v2("/v2/routes")
+    .then((r) => (r && typeof r === "object" ? r : {}))
+    .catch(() => Object.fromEntries(V2_FALLBACK.map((p) => [p, { description: "", args: [] }])));
+  return routesPromise;
+}
 
 /** Any JSON-RPC method or API v2 GET, with the raw answer. */
 export default {
@@ -46,9 +75,45 @@ export default {
       },
       () => false,
     );
-    return { form, result, since, examples: Object.keys(EXAMPLES) };
+    const routes = ref({});
+    loadRoutes().then((r) => {
+      routes.value = r;
+    });
+    return { form, result, since, routes, examples: Object.keys(EXAMPLES) };
+  },
+  computed: {
+    paths() {
+      return Object.keys(this.routes)
+        .filter((p) => !p.includes("/compose") && p !== "/v2/routes")
+        .sort();
+    },
+    /** The route the typed path matches (placeholders like <asset> match one segment). */
+    route() {
+      const typed = this.form.path.split("?")[0].replace(/\/+$/, "") || "/v2";
+      for (const [p, info] of Object.entries(this.routes)) {
+        const re = new RegExp(
+          `^${p
+            .replace(/\/+$/, "")
+            .replace(/<[^>]+>/g, "[^/]+")
+            .replace(/[.]/g, "\\.")}$`,
+        );
+        if (re.test(typed)) return { path: p, ...info };
+      }
+      return null;
+    },
   },
   methods: {
+    pickPath() {
+      // a path with placeholders: select the first one so it can be typed over
+      const m = /<[^>]+>/.exec(this.form.path);
+      if (m) {
+        this.$nextTick(() => {
+          const el = this.$refs.path;
+          el?.focus();
+          el?.setSelectionRange(m.index, m.index + m[0].length);
+        });
+      }
+    },
     pick() {
       const ex = EXAMPLES[this.form.method];
       if (ex) this.form.params = JSON.stringify(ex, null, 2);
@@ -72,7 +137,24 @@ export default {
         </label>
       </template>
       <template v-else>
-        <label>{{ $t("console.path") }} <input v-model.trim="form.path" class="mono"></label>
+        <label>{{ $t("console.path") }}
+          <input ref="path" v-model.trim="form.path" list="v2paths" class="mono" autocomplete="off" @change="pickPath">
+          <datalist id="v2paths"><option v-for="p in paths" :key="p" :value="p" /></datalist>
+        </label>
+        <div v-if="route" class="muted small">
+          <p v-if="route.description">{{ route.description }}</p>
+          <table v-if="route.args && route.args.length">
+            <thead><tr><th>{{ $t("console.arg") }}</th><th></th><th>{{ $t("console.default") }}</th><th></th></tr></thead>
+            <tbody>
+              <tr v-for="a in route.args" :key="a.name">
+                <td class="mono">{{ a.name }}</td>
+                <td>{{ a.required ? $t("console.required") : "" }}</td>
+                <td class="mono">{{ a.default ?? "" }}</td>
+                <td>{{ a.description ?? "" }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <label>{{ $t("console.query") }} <input v-model.trim="form.query" class="mono"></label>
       </template>
       <div><button type="submit">{{ $t("console.send") }}</button></div>

@@ -51,6 +51,7 @@ if (card) console.log(ipfsUrl(card.cid, "https://monapablock.example.org/ipfs/")
 ## 設定（monapablock 側）
 
 - `MB_UI`（既定 `true`）: `/ui/` を配る
+- `MB_UI_CARDS_BROWSE`（既定 `false`）: モナカード一覧で最新 12 枚より前もページ送りする（既定では検索したときだけ表示）
 - `MB_UI_IPFS_GATEWAY`: カード画像の URL の先頭。`/ipfs/`（monapablock の proxy、`MB_IPFS_PROXY=true` のときの既定）か外部のゲートウェイ。`none` で画像を出さない
 
 ページには Content-Security-Policy を付けています。Vue がテンプレートを実行時に組み立てるため

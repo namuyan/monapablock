@@ -258,6 +258,12 @@ describe("monacard: API", () => {
     ]);
     const list = await rpc(t, "get_monacards", { tag: "DeAskMona" });
     assert.equal((list.body.result as { total: number }).total, 1);
+    for (const keyword of ["アスモナ", "deaskmona", "damp", "マスコット"]) {
+      const k = await rpc(t, "get_monacards", { keyword });
+      assert.equal((k.body.result as { total: number }).total, 1, keyword);
+    }
+    const nokw = await rpc(t, "get_monacards", { keyword: "nothing" });
+    assert.equal((nokw.body.result as { total: number }).total, 0);
     const none = await rpc(t, "get_monacards", { owner: "someone" });
     assert.deepEqual(none.body.result, { total: 0, cards: [] });
     const bad = await rpc(t, "get_monacards", { limit: 0 });

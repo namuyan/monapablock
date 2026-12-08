@@ -109,6 +109,8 @@ export interface Config {
    * proxy) or a gateway such as https://ipfs.example.org/ipfs/. null: the UI shows no images.
    */
   uiIpfsGateway: string | null;
+  /** The Monacard page may page through every card (otherwise: the newest 12, and search results). */
+  uiCardsBrowse: boolean;
 }
 
 // regtest avoids 24100, the default RPC (API v1) port of counterparty-core on regtest
@@ -231,6 +233,7 @@ export function loadConfig(env: Env = process.env): Config {
     ipfsCacheBytes: Math.max(0, int(env, "MB_IPFS_CACHE_MB", 64)) * 1024 * 1024,
     ui: bool(env, "MB_UI", true),
     uiIpfsGateway: uiGateway(env, ipfsProxy),
+    uiCardsBrowse: bool(env, "MB_UI_CARDS_BROWSE", false),
   };
 }
 
