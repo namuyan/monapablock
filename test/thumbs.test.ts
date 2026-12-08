@@ -27,7 +27,13 @@ function tempDir() {
   return d;
 }
 after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  for (const d of dirs) {
+    try {
+      rmSync(d, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // Windows: a test server still holds thumbs.db open; the OS cleans its temp folder
+    }
+  }
 });
 
 /** A noisy card-sized PNG (noise keeps the WebP from being trivially small). */
