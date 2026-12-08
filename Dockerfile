@@ -10,6 +10,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
 COPY db ./db
+COPY ui ./ui
 
 RUN mkdir -p /data && chown node:node /data
 USER node

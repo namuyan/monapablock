@@ -1,0 +1,112 @@
+import { api, useLoad } from "../components.js";
+import { parseMonacard } from "../lib/monacard.js";
+
+/**
+ * One asset: get_assets_info, get_monacard_info, get_asset_extended_info, get_asset_history
+ * (counterblock-compatible JSON-RPC) and the holders from API v2.
+ */
+export default {
+  props: { asset: String },
+  setup(props) {
+    const since = Date.now() - 1000;
+    const info = useLoad(
+      async () => (await api.rpc("get_assets_info", { assetsList: [props.asset] }))[0] ?? null,
+    );
+    const card = useLoad(
+      async () => (await api.rpc("get_monacard_info", { assets: [props.asset] }))[0] ?? null,
+    );
+    const ext = useLoad(() => api.rpc("get_asset_extended_info", { asset: props.asset }));
+    const history = useLoad(() =>
+      api.rpc("get_asset_history", { asset: props.asset, reverse: true }),
+    );
+    const holders = useLoad(() =>
+      api.v2(`/v2/assets/${encodeURIComponent(props.asset)}/balances`, {
+        limit: 50,
+        verbose: true,
+        sort: "quantity:desc",
+      }),
+    );
+    info.run().then(() => {
+      if (info.status !== "ok") return;
+      card.run();
+      ext.run();
+      holders.run();
+      // MONA and XMP have no issuance history (counterblock answers KeyError)
+      if (!["MONA", "XMP"].includes(info.data.asset)) history.run();
+    });
+    return { info, card, ext, history, holders, since, parseMonacard };
+  },
+  template: `
+  <section>
+    <h2>{{ asset }}</h2>
+    <load-state :state="info" :empty-text="$t('asset.notFound')" v-slot="{ data }">
+      <div class="asset-head">
+        <load-state :state="card" quiet-empty v-slot="{ data: c }">
+          <figure class="card">
+            <card-image :cid="c.cid" :alt="c.name ?? asset" />
+            <figcaption>
+              <strong>{{ c.name }}</strong><br>
+              <span class="muted">{{ $t("asset.cardOwner") }}: {{ c.owner }}</span><br>
+              <a v-if="c.tag" :href="'#/cards?tag=' + encodeURIComponent(c.tag)" class="badge">{{ c.tag }}</a>
+              <p>{{ c.desc }}</p>
+              <p class="muted small">CID <code>{{ c.cid }}</code><br>{{ $t("asset.pin") }}: {{ c.pin_status ?? "-" }}</p>
+            </figcaption>
+          </figure>
+        </load-state>
+        <dl class="kv">
+          <dt>asset</dt><dd class="mono">{{ data.asset }}</dd>
+          <dt v-if="data.asset_longname">longname</dt><dd v-if="data.asset_longname">{{ data.asset_longname }}</dd>
+          <dt>{{ $t("asset.issuer") }}</dt><dd><addr-link :address="data.issuer" /></dd>
+          <dt>{{ $t("asset.owner") }}</dt><dd><addr-link :address="data.owner" /></dd>
+          <dt>{{ $t("asset.supply") }}</dt><dd><amount :q="data.supply" :divisible="data.divisible" /></dd>
+          <dt>{{ $t("asset.divisible") }}</dt><dd>{{ data.divisible ? $t("asset.yes") : $t("asset.no") }}</dd>
+          <dt>{{ $t("asset.locked") }}</dt><dd>{{ data.locked ? $t("asset.yes") : $t("asset.no") }}</dd>
+          <dt>{{ $t("asset.flags") }}</dt>
+          <dd>
+            <span class="badge" v-if="!data.listed">delisted</span>
+            <span class="badge" v-if="!data.reassignable">non-reassignable</span>
+            <span class="badge" v-if="!data.vendable">non-vendable</span>
+            <span class="badge" v-if="!data.fungible">non-fungible</span>
+            <span v-if="data.listed && data.reassignable && data.vendable && data.fungible" class="muted">-</span>
+          </dd>
+          <dt>{{ $t("asset.description") }}</dt>
+          <dd><pre class="desc">{{ data.description }}</pre></dd>
+        </dl>
+      </div>
+      <load-state :state="ext" quiet-empty v-slot="{ data: x }">
+        <h3>{{ $t("asset.extinfo") }}（{{ x.info_status }}）</h3>
+        <json-view :value="x" />
+      </load-state>
+    </load-state>
+  </section>
+  <div class="cols" v-if="info.status === 'ok'">
+    <section>
+      <h3>{{ $t("asset.holders") }}</h3>
+      <load-state :state="holders" v-slot="{ data }">
+        <table>
+          <tbody>
+            <tr v-for="b in data" :key="b.address + (b.utxo ?? '')">
+              <td><addr-link :address="b.address ?? b.utxo" short /></td>
+              <td class="r"><amount :value="b.quantity_normalized" /></td>
+            </tr>
+          </tbody>
+        </table>
+      </load-state>
+    </section>
+    <section v-if="history.status !== 'idle'">
+      <h3>{{ $t("asset.history") }}</h3>
+      <load-state :state="history" v-slot="{ data }">
+        <table>
+          <tbody>
+            <tr v-for="h in data" :key="h.at_block + h.type">
+              <td><time-text :t="h.at_block_time" /></td>
+              <td><span class="badge">{{ h.type }}</span></td>
+              <td class="r"><amount v-if="h.total_issued_normalized != null" :value="h.total_issued_normalized" /></td>
+            </tr>
+          </tbody>
+        </table>
+      </load-state>
+    </section>
+  </div>
+  <request-log :since="since" />`,
+};

@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { MonapaClient } from "../ui/lib/client.js";
+import { classifyInput, groupDigits, normalizeQuantity } from "../ui/lib/format.js";
+import { parseJson, stringifyJson } from "../ui/lib/json.js";
+import { ipfsUrl, parseMonacard } from "../ui/lib/monacard.js";
+import { coreRoot, testApi } from "./helpers/api.ts";
+
+describe("ui/lib", () => {
+  it("keeps large integers exact", () => {
+    const v = parseJson('{"q": 9223372036854775807, "s": 1, "f": 1.5}') as Record<string, unknown>;
+    assert.equal(v.q, 9223372036854775807n);
+    assert.equal(v.s, 1);
+    assert.equal(stringifyJson(v), '{"q":9223372036854775807,"s":1,"f":1.5}');
+  });
+
+  it("normalizes quantities exactly", () => {
+    assert.equal(normalizeQuantity(123456789n, true), "1.23456789");
+    assert.equal(normalizeQuantity("100000000", true), "1");
+    assert.equal(normalizeQuantity(9223372036854775807n, true), "92233720368.54775807");
+    assert.equal(normalizeQuantity(-5n, true), "-0.00000005");
+    assert.equal(normalizeQuantity(50, false), "50");
+    assert.equal(groupDigits("1234567.125"), "1,234,567.125");
+    assert.equal(groupDigits(0.1), "0.1");
+  });
+
+  it("classifies search input", () => {
+    assert.equal(classifyInput("MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi").type, "address");
+    assert.equal(classifyInput("ab".repeat(32)).type, "tx");
+    assert.deepEqual(classifyInput("xmp / mona"), { type: "pair", value: "XMP", value2: "MONA" });
+    assert.deepEqual(classifyInput("damp"), { type: "asset", value: "DAMP" });
+    assert.deepEqual(classifyInput("monacute.Abc"), { type: "asset", value: "MONACUTE.Abc" });
+  });
+
+  it("reads Monacards", () => {
+    const c = parseMonacard('{"monacard":{"name":"n","cid":"Qmx","ver":2}}');
+    assert.deepEqual(c, { name: "n", owner: null, desc: null, tag: null, cid: "Qmx", ver: "2" });
+    assert.equal(parseMonacard("hello"), null);
+    assert.equal(ipfsUrl(`Qm${"a".repeat(44)}`, "/ipfs/"), `/ipfs/Qm${"a".repeat(44)}`);
+    assert.equal(ipfsUrl("../x", "/ipfs/"), null);
+    assert.equal(ipfsUrl(`Qm${"a".repeat(44)}`, null), null);
+  });
+
+  it("MonapaClient reports each kind of failure", async () => {
+    const t = testApi([coreRoot()]);
+    const f = (async (input: string, init?: RequestInit) => {
+      const url = new URL(input, "http://x");
+      const res = await t.app.inject({
+        method: (init?.method ?? "GET") as "GET",
+        url: url.pathname + url.search,
+        headers: { "content-type": "application/json" },
+        payload: init?.body as string | undefined,
+      });
+      return new Response(res.body, {
+        status: res.statusCode,
+        headers: res.headers as Record<string, string>,
+      });
+    }) as typeof fetch;
+    const seen: unknown[] = [];
+    const api = new MonapaClient({
+      base: "http://x",
+      fetch: f,
+      onRequest: (r: unknown) => seen.push(r),
+    });
+    assert.equal((await api.rpc("is_ready")).caught_up, true);
+    await assert.rejects(api.rpc("no_such_method"), { kind: "rpc", code: -32601 });
+    await assert.rejects(
+      api.rpc("get_assets_info", { assetsList: "x" }),
+      (e: Error & { kind: string; code: number }) => {
+        return e.kind === "rpc" && e.code === -32000 && e.message.length > 0;
+      },
+    );
+    await assert.rejects(api.v2("/nope"), { kind: "http", status: 404 });
+    const bad = new MonapaClient({
+      fetch: (async () => {
+        throw new TypeError("offline");
+      }) as typeof fetch,
+    });
+    await assert.rejects(bad.rpc("is_ready"), { kind: "network" });
+    assert.ok(seen.length >= 8);
+    assert.match(
+      MonapaClient.curl({ method: "GET", url: "http://x/v2/" } as never),
+      /^curl 'http:\/\/x\/v2\/'$/,
+    );
+  });
+});
+
+describe("ui serving", () => {
+  it("serves the files, the config and refuses paths outside ui/", async () => {
+    const t = testApi([coreRoot()], { MB_UI_IPFS_GATEWAY: "https://gw.example.org/ipfs" });
+    const index = await t.app.inject({ method: "GET", url: "/ui/" });
+    assert.equal(index.statusCode, 200);
+    assert.match(String(index.headers["content-type"]), /text\/html/);
+    assert.match(
+      String(index.headers["content-security-policy"]),
+      /img-src 'self' data: https:\/\/gw\.example\.org/,
+    );
+    const again = await t.app.inject({
+      method: "GET",
+      url: "/ui/",
+      headers: { "if-none-match": String(index.headers.etag) },
+    });
+    assert.equal(again.statusCode, 304);
+    const cfg = await t.app.inject({ method: "GET", url: "/ui/config.json" });
+    assert.equal(JSON.parse(cfg.body).ipfs_gateway, "https://gw.example.org/ipfs/");
+    for (const url of ["/ui/%2e%2e/package.json", "/ui/..%2fpackage.json", "/ui/nope.js"]) {
+      const r = await t.app.inject({ method: "GET", url });
+      assert.equal(r.statusCode, 404, url);
+    }
+    const lib = await t.app.inject({ method: "GET", url: "/ui/lib/client.js" });
+    assert.match(String(lib.headers["content-type"]), /javascript/);
+    const root = await t.app.inject({ method: "GET", url: "/" });
+    assert.equal(root.statusCode, 302);
+  });
+
+  it("can be turned off", async () => {
+    const t = testApi([coreRoot()], { MB_UI: "false" });
+    assert.equal((await t.app.inject({ method: "GET", url: "/ui/" })).statusCode, 404);
+  });
+});
