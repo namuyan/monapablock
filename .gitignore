@@ -7,3 +7,5 @@ web/dist/
 .env
 coverage/
 compare-out/
+loadtest-out/
+sysmon-out/

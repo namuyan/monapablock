@@ -74,6 +74,8 @@ counterblock（v9）との比較: `ADDR=<アドレス> node scripts/compare-cb.t
 
 負荷の測定: `ADDR=<アドレス> bash scripts/bench.sh http://127.0.0.1:4130`（autocannon を npx で使う。`MB_RATE_LIMIT=0` か同じホストから測る）。core まで届く数字を測るときは `serve` を `MB_V2_CACHE_MB=0` で起動します（スクリプトが最初に `/v2` のキャッシュの有無を表示）。
 
+旧構成（counterblock・API v1）との比較の負荷試験: `node scripts/loadtest.ts init|prepare|check|run`（依存なし。`npm ci` は不要。URL と一覧は `loadtest-out/` に置き、コミットしない）。サーバー側の CPU・メモリは `bash scripts/sysmon.sh start|stop <出力先>`（5 秒ごとにプロセス別の CSV）。使い方はそれぞれのスクリプトの先頭に。
+
 実測の目安（mainnet、20 接続、2 ワーカー）: キャッシュに当たる JSON-RPC・`/v2`・Esplora は毎秒 5,000〜95,000 件。キャッシュなしの `/v2/addresses/<a>/balances` は毎秒約 980 件・平均 20 ms で、core（waitress 10 スレッド）が上限です。`MB_CORE_CONCURRENCY`（既定 8）を上げても core は速くならないので、既定のままで構いません。
 
 #### レート制限とリバースプロキシ
