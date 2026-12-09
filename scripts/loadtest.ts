@@ -94,6 +94,8 @@ interface Config {
   v2ComposeQuery?: Record<string, string>;
   /** extra request headers (both targets) */
   headers?: Record<string, string>;
+  /** addresses left out of the lists (e.g. one whose history makes a server fall over) */
+  excludeAddresses?: string[];
 }
 
 interface Holding {
@@ -160,10 +162,16 @@ function newBase(c: Config): string {
   return c.new.base.replace(/\/+$/, "");
 }
 
-function loadData(): Data {
+function loadData(c: Config): Data {
   const d = readJson<Data>(dataPath, "run prepare");
   // data.json made before XMP was put last
   if (d.assets[0] === "XMP") d.assets.push(d.assets.shift() as string);
+  const ex = new Set(c.excludeAddresses ?? []);
+  if (ex.size) {
+    d.addresses = d.addresses.filter((a) => !ex.has(a));
+    d.holdings = d.holdings.filter((h) => !ex.has(h.address));
+    d.compose = d.compose.filter((x) => !ex.has(x.address) && !ex.has(x.destination));
+  }
   return d;
 }
 
@@ -919,6 +927,7 @@ function cmdInit(): void {
     v1ComposeExtra: { disable_utxo_locks: true },
     v2ComposeQuery: { disable_utxo_locks: "true" },
     headers: {},
+    excludeAddresses: [],
   };
   writeFileSync(configPath, `${JSON.stringify(template, null, 2)}\n`);
   console.log(
@@ -1001,6 +1010,7 @@ async function cmdPrepare(): Promise<void> {
       const asset = e.params.asset;
       if (typeof a !== "string" || !/^[A-Za-z0-9]{25,90}$/.test(a) || typeof asset !== "string")
         continue;
+      if (c.excludeAddresses?.includes(a)) continue;
       if (!seenAddr.has(a) && addresses.length < 200) {
         seenAddr.add(a);
         addresses.push(a);
@@ -1116,7 +1126,7 @@ async function cmdPrepare(): Promise<void> {
 
 async function cmdCheck(): Promise<void> {
   const c = loadConfig();
-  const d = loadData();
+  const d = loadData(c);
   const targets: Target[] = opt.target ? [parseTarget(opt.target)] : ["old", "new"];
   const ids = parseCases(opt.cases, [...CASE_IDS]);
   for (const target of targets) {
@@ -1141,7 +1151,7 @@ function parseTarget(s: string | undefined): Target {
 
 async function cmdRun(): Promise<void> {
   const c = loadConfig();
-  const d = loadData();
+  const d = loadData(c);
   const target = parseTarget(opt.target);
   const stage = opt.stage ?? die("--stage: latency, step, soak or spike");
   if (!["latency", "step", "soak", "spike"].includes(stage)) die(`unknown stage: ${stage}`);
