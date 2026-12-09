@@ -32,6 +32,7 @@
  *   --label TEXT       added to the result directory name
  *   --no-watch         do not poll the block height (is_ready every 15 s)
  *   --min-sat N        prepare: MONA (in 1e-8) a compose address must hold (200000)
+ *   --each             check: every entry of the case's list (e.g. --cases V7 --each)
  *
  * The old side's API v1 is asked through counterblock's proxy_to_counterpartyd (the path a
  * wallet uses). Every request is written to requests.csv; report.txt / report.json summarise
@@ -78,6 +79,7 @@ const { values: opt, positionals } = parseArgs({
     timeout: { type: "string", default: "60000" },
     label: { type: "string", default: "" },
     "no-watch": { type: "boolean", default: false },
+    each: { type: "boolean", default: false },
     "min-sat": { type: "string", default: "200000" },
   },
 });
@@ -1150,16 +1152,41 @@ async function cmdCheck(): Promise<void> {
   for (const target of targets) {
     console.log(`== ${target}`);
     for (const id of ids) {
-      const req = buildRequest(id, target, c, d, "cold", 0);
-      const r = await send(req);
-      const limit = r.headers?.get("x-ratelimit-limit");
-      console.log(
-        `${id.padEnd(4)} ${r.result.padEnd(9)} ${String(r.status).padEnd(4)} ${r.ms.toFixed(0).padStart(6)} ms ${(r.bytes / 1024).toFixed(1).padStart(8)} KB` +
-          `${limit ? `  RATE-LIMITED (x-ratelimit-limit ${limit}: add this machine to MB_RATE_LIMIT_EXEMPT)` : ""}` +
-          `${r.error ? `  ${r.error}` : ""}`,
-      );
+      // --each: every entry of the case's list (cold index 0..n-1), with what it was asked for
+      const n = opt.each ? listLength(id, d) : 1;
+      for (let i = 0; i < n; i++) {
+        const req = buildRequest(id, target, c, d, "cold", i);
+        const r = await send(req);
+        const limit = r.headers?.get("x-ratelimit-limit");
+        console.log(
+          `${id.padEnd(4)} ${opt.each ? `${String(i).padStart(3)} ` : ""}${r.result.padEnd(9)} ${String(r.status).padEnd(4)} ${r.ms.toFixed(0).padStart(6)} ms ${(r.bytes / 1024).toFixed(1).padStart(8)} KB` +
+            `${opt.each ? `  ${entryLabel(id, d, i)}` : ""}` +
+            `${limit ? `  RATE-LIMITED (x-ratelimit-limit ${limit}: add this machine to MB_RATE_LIMIT_EXEMPT)` : ""}` +
+            `${r.error ? `  ${r.error}` : ""}`,
+        );
+      }
     }
   }
+}
+
+function listLength(id: CaseId, d: Data): number {
+  if (id === "V7" || id === "V8") return d.compose.length;
+  if (id === "V6") return d.rawTxs.filter((t) => t.data && UNPACK_TYPES.has(t.type ?? "")).length;
+  if (id === "R6") return d.holdings.length;
+  if (["R7", "R8", "R10", "V5"].includes(id)) return d.pairs.length;
+  if (["R4", "R5", "V2"].includes(id)) return d.assets.length;
+  if (["R2", "R3", "R11", "V1", "V4"].includes(id)) return d.addresses.length;
+  return 1;
+}
+
+function entryLabel(id: CaseId, d: Data, i: number): string {
+  if (id === "V7" || id === "V8") {
+    const x = d.compose[i % d.compose.length];
+    return x ? `${x.address} ${x.asset} -> ${id === "V7" ? x.destination : x.getAsset}` : "";
+  }
+  if (["R2", "R3", "R11", "V1", "V4"].includes(id))
+    return d.addresses[i % d.addresses.length] ?? "";
+  return "";
 }
 
 function parseTarget(s: string | undefined): Target {
