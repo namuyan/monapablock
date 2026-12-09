@@ -7,7 +7,7 @@
 # monapablock itself. To measure core behind the proxy, start `serve` with MB_V2_CACHE_MB=0
 # (and MB_RATE_LIMIT=0) and look at the /v2 case.
 set -u
-URL="${1:-http://127.0.0.1:4100}"
+URL="${1:-http://127.0.0.1:4130}"
 ADDR="${ADDR:?set ADDR to an address with some balances}"
 DURATION="${DURATION:-15}"
 CONNECTIONS="${CONNECTIONS:-20}"

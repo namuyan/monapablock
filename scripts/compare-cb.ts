@@ -5,7 +5,7 @@
  *
  * Options (environment variables in brackets):
  *   --ext URL        counterblock to compare with       [CB_EXT]   (public counterblock)
- *   --local URL      monapablock JSON-RPC endpoint       [CB_LOCAL] (http://127.0.0.1:4100/api/)
+ *   --local URL      monapablock JSON-RPC endpoint       [CB_LOCAL] (http://127.0.0.1:4130/api/)
  *   --addr ADDRESS   address for the address methods    [ADDR]     (cases skipped without it)
  *   --pairs A/B,...  pairs for the DEX methods          [PAIRS]    (XMP/MONA)
  *   --assets A,...   assets for get_market_info         [ASSETS]   (XMP,MONA)
@@ -51,7 +51,7 @@ interface Case {
 const { values: opt } = parseArgs({
   options: {
     ext: { type: "string", default: process.env.CB_EXT ?? "https://monapa.electrum-mona.org/_api" },
-    local: { type: "string", default: process.env.CB_LOCAL ?? "http://127.0.0.1:4100/api/" },
+    local: { type: "string", default: process.env.CB_LOCAL ?? "http://127.0.0.1:4130/api/" },
     addr: { type: "string", default: process.env.ADDR ?? "" },
     pairs: { type: "string", default: process.env.PAIRS ?? "XMP/MONA" },
     assets: { type: "string", default: process.env.ASSETS ?? "XMP,MONA" },

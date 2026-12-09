@@ -70,9 +70,9 @@ Docker: `docker build -t monapablock .` → `docker run -v <dir>:/data -e MB_COR
 
 モナカード（説明文が `{"monacard":{…,"cid":…}}` の資産）は counterblock（v9）には無かった機能で、monapablock が独自に持ちます（スキーマ 7 の `monacards` 表。資産の説明文は counterblock と同じく作成時と説明文の変更〔数量 0〕のもの）。JSON-RPC の `get_monacard_info(assets)`（資産名か longname のリスト）と `get_monacards(keyword, tag, owner, limit=100, offset=0)`（keyword は資産名・longname・name・desc・tag・owner の部分一致、大文字小文字を区別しない。tag は半角のコンマ・空白で区切ったタグの 1 つと完全一致、区切って複数を渡すと全部を持つカード）（新しい順、`{total, cards}`）で引けます。各カードは `asset`・`asset_longname`・`name`・`owner`・`desc`・`tag`・`cid`・`ver`・`block_index`・`pin_status`（このノードの kubo へのピン留めの状態）。
 
-counterblock（v9）との比較: `ADDR=<アドレス> node scripts/compare-cb.ts`（既定は公開 counterblock と `http://127.0.0.1:4100/api/`。公開 counterblock は 20 回/分なので 3.1 秒おきに問い合わせ、全ケースで数分かかる）。結果は `compare-out/`（両方の応答と `report.txt`）。`--reuse` で保存した外部の応答を使い回し、`--only get_markets_list,...` で絞り、`--pairs XMP/MONA,FOO/XMP` でペアを足す。設計上の違い（extended_*、24h・7d の窓など）は既定で比べない（`--strict` で比べる）。オプションはスクリプトの先頭に一覧。
+counterblock（v9）との比較: `ADDR=<アドレス> node scripts/compare-cb.ts`（既定は公開 counterblock と `http://127.0.0.1:4130/api/`。公開 counterblock は 20 回/分なので 3.1 秒おきに問い合わせ、全ケースで数分かかる）。結果は `compare-out/`（両方の応答と `report.txt`）。`--reuse` で保存した外部の応答を使い回し、`--only get_markets_list,...` で絞り、`--pairs XMP/MONA,FOO/XMP` でペアを足す。設計上の違い（extended_*、24h・7d の窓など）は既定で比べない（`--strict` で比べる）。オプションはスクリプトの先頭に一覧。
 
-負荷の測定: `ADDR=<アドレス> bash scripts/bench.sh http://127.0.0.1:4100`（autocannon を npx で使う。`MB_RATE_LIMIT=0` か同じホストから測る）。core まで届く数字を測るときは `serve` を `MB_V2_CACHE_MB=0` で起動します（スクリプトが最初に `/v2` のキャッシュの有無を表示）。
+負荷の測定: `ADDR=<アドレス> bash scripts/bench.sh http://127.0.0.1:4130`（autocannon を npx で使う。`MB_RATE_LIMIT=0` か同じホストから測る）。core まで届く数字を測るときは `serve` を `MB_V2_CACHE_MB=0` で起動します（スクリプトが最初に `/v2` のキャッシュの有無を表示）。
 
 実測の目安（mainnet、20 接続、2 ワーカー）: キャッシュに当たる JSON-RPC・`/v2`・Esplora は毎秒 5,000〜95,000 件。キャッシュなしの `/v2/addresses/<a>/balances` は毎秒約 980 件・平均 20 ms で、core（waitress 10 スレッド）が上限です。`MB_CORE_CONCURRENCY`（既定 8）を上げても core は速くならないので、既定のままで構いません。
 
@@ -86,7 +86,7 @@ counterblock の公開サーバは `/_api` で受けていました。同じ URL
 example.com {
 	rewrite /_api /api/
 	rewrite /_api/ /api/
-	reverse_proxy 127.0.0.1:4100
+	reverse_proxy 127.0.0.1:4130
 }
 ```
 
@@ -109,7 +109,7 @@ DEX の約定（`trades` 表、スキーマ 2）は取り込み時に作りま�
 | `MB_CORE_URL`                 | `http://127.0.0.1:5030`（testnet4 15030、regtest 24000）   | counterparty-core（v11、Monaparty 版）の API v2。起動時に繋がらなければ繋がるまで待つ                                                                                                                       |
 | `MB_CORE_ZMQ_URL`             | なし                                                       | core の ZMQ（新ブロックの合図だけに使う）                                                                                                                                                                   |
 | `MB_POLL_INTERVAL_MS`         | `3000`                                                     | ZMQ が無いときのポーリング間隔                                                                                                                                                                              |
-| `MB_HOST`・`MB_PORT`          | `127.0.0.1`・4100（testnet4 14100、regtest 24200）         | 待ち受け（4100・14100 は v9 の counterblock と同じ番号。並べて動かすときは変える）                                                                                                                          |
+| `MB_HOST`・`MB_PORT`          | `127.0.0.1`・4130（testnet4 14130、regtest 24200）         | 待ち受け（v9 の counterblock の 4100・14100 と重ならない番号）                                                                                                                                              |
 | `MB_WORKERS`                  | `2`                                                        | API のワーカー数（プロセス）。1 つ約 100 MB、負荷とキャッシュで 250 MB 前後まで増える。下の「ワーカー数」                                                                                                   |
 | `MB_TRUST_PROXY`              | `false`                                                    | リバースプロキシ（Caddy など）の `X-Forwarded-For` を信用する                                                                                                                                               |
 | `MB_RPC_PATHS`                | `/api,/api/`                                               | JSON-RPC と状態 JSON を受けるパス                                                                                                                                                                           |

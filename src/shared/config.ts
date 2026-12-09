@@ -136,8 +136,9 @@ export interface Config {
   uiBrowse: boolean;
 }
 
-// regtest avoids 24100, the default RPC (API v1) port of counterparty-core on regtest
-const DEFAULT_PORTS: Record<Network, number> = { mainnet: 4100, testnet4: 14100, regtest: 24200 };
+// mainnet 4130 and testnet4 14130 avoid counterblock (v9: 4100, 14100); regtest avoids 24100,
+// the default RPC (API v1) port of counterparty-core on regtest
+const DEFAULT_PORTS: Record<Network, number> = { mainnet: 4130, testnet4: 14130, regtest: 24200 };
 
 /** Expand a leading "~" (shells do not expand it inside quotes or .env files). */
 export function expandHome(p: string, home: string = os.homedir()): string {

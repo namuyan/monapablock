@@ -8,12 +8,12 @@ test("defaults depend on the network", () => {
   const home = os.homedir();
   const main = loadConfig({});
   assert.equal(main.network, "mainnet");
-  assert.equal(main.port, 4100);
+  assert.equal(main.port, 4130);
   assert.equal(main.coreUrl, "http://127.0.0.1:5030");
   assert.equal(main.dataDir, path.join(home, ".monapablock", "mainnet"));
   assert.equal(main.dbPath, path.join(home, ".monapablock", "mainnet", "monapablock.db"));
   const test4 = loadConfig({ MB_NETWORK: "testnet4" });
-  assert.equal(test4.port, 14100);
+  assert.equal(test4.port, 14130);
   assert.equal(test4.coreUrl, "http://127.0.0.1:15030");
   assert.equal(test4.dataDir, path.join(home, ".monapablock", "testnet4"));
   const reg = loadConfig({ MB_NETWORK: "regtest" });
