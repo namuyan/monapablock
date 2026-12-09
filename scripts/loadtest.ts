@@ -121,7 +121,7 @@ interface Data {
   assets: string[];
   pairs: [string, string][];
   /** recent Monaparty transactions: the raw tx and its Monaparty data (hex, without the prefix) */
-  rawTxs: { txid: string; hex: string; data?: string }[];
+  rawTxs: { txid: string; hex: string; data?: string; type?: string }[];
   compose: ComposeInput[];
 }
 
@@ -323,6 +323,9 @@ const MIX: [CaseId[], number][] = [
 
 const R12_COUNTS = [5, 10, 15, 20, 25, 30];
 
+/** message types v9's unpack decodes (v11 transaction_type) */
+const UNPACK_TYPES = new Set(["send", "enhanced_send"]);
+
 function pick<T>(list: T[], mode: Mode, i: number, what: string): T {
   if (list.length === 0) die(`data.json has no ${what} (run prepare again)`);
   return list[mode === "warm" ? 0 : i % list.length] as T;
@@ -412,9 +415,10 @@ function buildRequest(id: CaseId, target: Target, c: Config, d: Data, mode: Mode
     }
     case "V6": {
       // decode a Monaparty message. v9's get_tx_info is broken (a TypeError in api.py), so
-      // both sides use unpack: v1 unpack(data_hex) and /v2/transactions/unpack?datahex=
-      const withData = d.rawTxs.filter((t) => t.data);
-      const t = pick(withData, mode, i, "raw txs with data (run prepare again)");
+      // both sides use unpack: v1 unpack(data_hex) and /v2/transactions/unpack?datahex=.
+      // v9's unpack only knows send and enhanced send
+      const withData = d.rawTxs.filter((t) => t.data && UNPACK_TYPES.has(t.type ?? ""));
+      const t = pick(withData, mode, i, "sends with data (run prepare again)");
       return target === "old"
         ? v1("unpack", { data_hex: t.data })
         : v2(`/v2/transactions/unpack?datahex=${t.data}`);
@@ -1064,20 +1068,30 @@ async function cmdPrepare(): Promise<void> {
   if (pairs.length === 0) pairs.push(["XMP", "MONA"]);
   console.log(`pairs ${pairs.length}`);
 
-  // raw transactions of recent Monaparty transactions
-  const txs = await getJson<Paged<{ tx_hash: string; data?: string | null }>>(
-    `${base}/v2/transactions?limit=50`,
-  );
-  const rawTxs = (
-    await mapLimit(txs.result, 4, async (t) => {
+  // recent sends: v9's API v1 unpack only decodes send and enhanced send ("unsupported message
+  // type" otherwise), so V6 uses those on both sides
+  type TxRow = { tx_hash: string; data?: string | null; transaction_type?: string };
+  const sends: TxRow[] = [];
+  cursor = undefined;
+  for (let page = 0; page < 10 && sends.length < 50; page++) {
+    const q: string = `/v2/transactions?limit=1000${cursor ? `&cursor=${cursor}` : ""}`;
+    const r: Paged<TxRow> = await getJson(`${base}${q}`);
+    for (const t of r.result) {
+      if (sends.length < 50 && t.data && UNPACK_TYPES.has(t.transaction_type ?? "")) sends.push(t);
+    }
+    cursor = r.next_cursor;
+    if (!cursor) break;
+  }
+  const rawTxs: Data["rawTxs"] = (
+    await mapLimit(sends, 4, async (t): Promise<Data["rawTxs"][number] | null> => {
       const r = await getJson<{ result: { hex?: string } }>(
         `${base}/v2/bitcoin/transactions/${t.tx_hash}`,
       ).catch(() => null);
-      if (!r?.result.hex) return null;
-      return { txid: t.tx_hash, hex: r.result.hex, ...(t.data ? { data: t.data } : {}) };
+      if (!r?.result.hex || !t.data) return null;
+      return { txid: t.tx_hash, hex: r.result.hex, data: t.data, type: t.transaction_type ?? "" };
     })
   ).filter((x): x is Data["rawTxs"][number] => x !== null);
-  console.log(`raw txs ${rawTxs.length} (with data ${rawTxs.filter((t) => t.data).length})`);
+  console.log(`sends (V6) ${rawTxs.length}`);
 
   // compose: addresses holding a Monaparty asset and some MONA
   const compose: ComposeInput[] = [];
