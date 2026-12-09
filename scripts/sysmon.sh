@@ -94,7 +94,7 @@ role_of() { # comm args container ppid
   [ "$ctr" = "$SYSMON_CORE" ] && { echo core-v11; return; }
   [[ $args == *counterblock* ]] && { echo counterblock; return; }
   [[ $args == *counterparty-server* || $comm == counterparty* ]] && { echo counterparty-server; return; }
-  [[ $args == *indexd* ]] && { echo indexd; return; }
+  [[ $args == *indexd* || $ctr == *indexd* ]] && { echo indexd; return; }
   echo "$comm"
 }
 

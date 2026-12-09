@@ -96,6 +96,8 @@ interface Config {
   headers?: Record<string, string>;
   /** addresses left out of the lists (e.g. one whose history makes a server fall over) */
   excludeAddresses?: string[];
+  /** compose sources left out of V7/V8 only (the other lists stay as they are) */
+  excludeCompose?: string[];
 }
 
 interface Holding {
@@ -172,6 +174,8 @@ function loadData(c: Config): Data {
     d.holdings = d.holdings.filter((h) => !ex.has(h.address));
     d.compose = d.compose.filter((x) => !ex.has(x.address) && !ex.has(x.destination));
   }
+  const exc = new Set(c.excludeCompose ?? []);
+  if (exc.size) d.compose = d.compose.filter((x) => !exc.has(x.address));
   return d;
 }
 
