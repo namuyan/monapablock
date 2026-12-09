@@ -16,6 +16,7 @@
  *   --target old|new   target of run/check (check: both when omitted)
  *   --stage S          latency | step | soak | spike
  *   --cases A,B        case ids (R1..R12, V1..V8; default depends on the stage)
+ *   --skip A,B         leave these cases out (e.g. --skip R11)
  *   --mode M           cold | warm | both (latency: both, others: cold)
  *   --n N              latency: requests per case and mode (50)
  *   --interval MS      latency: pause between requests (1000)
@@ -63,6 +64,7 @@ const { values: opt, positionals } = parseArgs({
     target: { type: "string" },
     stage: { type: "string" },
     cases: { type: "string" },
+    skip: { type: "string" },
     mode: { type: "string" },
     n: { type: "string", default: "50" },
     interval: { type: "string", default: "1000" },
@@ -116,7 +118,8 @@ interface Data {
   holdings: Holding[];
   assets: string[];
   pairs: [string, string][];
-  rawTxs: { txid: string; hex: string }[];
+  /** recent Monaparty transactions: the raw tx and its Monaparty data (hex, without the prefix) */
+  rawTxs: { txid: string; hex: string; data?: string }[];
   compose: ComposeInput[];
 }
 
@@ -155,6 +158,13 @@ function newRpc(c: Config): string {
 
 function newBase(c: Config): string {
   return c.new.base.replace(/\/+$/, "");
+}
+
+function loadData(): Data {
+  const d = readJson<Data>(dataPath, "run prepare");
+  // data.json made before XMP was put last
+  if (d.assets[0] === "XMP") d.assets.push(d.assets.shift() as string);
+  return d;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -393,10 +403,13 @@ function buildRequest(id: CaseId, target: Target, c: Config, d: Data, mode: Mode
         : v2(`/v2/orders/${enc(a)}/${enc(b)}?status=open`);
     }
     case "V6": {
-      const t = pick(d.rawTxs, mode, i, "raw txs");
+      // decode a Monaparty message. v9's get_tx_info is broken (a TypeError in api.py), so
+      // both sides use unpack: v1 unpack(data_hex) and /v2/transactions/unpack?datahex=
+      const withData = d.rawTxs.filter((t) => t.data);
+      const t = pick(withData, mode, i, "raw txs with data (run prepare again)");
       return target === "old"
-        ? v1("get_tx_info", { tx_hex: t.hex })
-        : v2(`/v2/transactions/info?rawtransaction=${t.hex}`);
+        ? v1("unpack", { data_hex: t.data })
+        : v2(`/v2/transactions/unpack?datahex=${t.data}`);
     }
     case "V7": {
       const x = pick(d.compose, mode, i, "compose inputs");
@@ -439,8 +452,7 @@ function buildRequest(id: CaseId, target: Target, c: Config, d: Data, mode: Mode
   }
 }
 
-function parseCases(s: string | undefined, fallback: CaseId[]): CaseId[] {
-  if (!s) return fallback;
+function caseList(s: string): CaseId[] {
   const out: CaseId[] = [];
   for (const raw of s.split(",")) {
     const id = raw.trim().toUpperCase();
@@ -449,6 +461,12 @@ function parseCases(s: string | undefined, fallback: CaseId[]): CaseId[] {
     out.push(id as CaseId);
   }
   return out;
+}
+
+/** --cases (or the fallback) without --skip */
+function parseCases(s: string | undefined, fallback: CaseId[]): CaseId[] {
+  const skip = new Set(opt.skip ? caseList(opt.skip) : []);
+  return (s ? caseList(s) : fallback).filter((id) => !skip.has(id));
 }
 
 function parseModes(s: string | undefined, fallback: Mode[]): Mode[] {
@@ -1015,10 +1033,11 @@ async function cmdPrepare(): Promise<void> {
       ? list
       : Array.from({ length: n }, (_, i) => list[Math.floor((i * list.length) / n)] as T);
   const nSub = Math.min(subs.length, 60);
+  // XMP last: warm mode and check use the first entry, and v9's get_asset_history fails on XMP
   const assets = [
-    "XMP",
     ...spread(plain, 199 - nSub).map((x) => x.asset),
     ...spread(subs, nSub).map((x) => x.asset),
+    "XMP",
   ];
   console.log(`assets ${assets.length} (sub-assets ${nSub})`);
 
@@ -1036,16 +1055,19 @@ async function cmdPrepare(): Promise<void> {
   console.log(`pairs ${pairs.length}`);
 
   // raw transactions of recent Monaparty transactions
-  const txs = await getJson<Paged<{ tx_hash: string }>>(`${base}/v2/transactions?limit=50`);
+  const txs = await getJson<Paged<{ tx_hash: string; data?: string | null }>>(
+    `${base}/v2/transactions?limit=50`,
+  );
   const rawTxs = (
     await mapLimit(txs.result, 4, async (t) => {
       const r = await getJson<{ result: { hex?: string } }>(
         `${base}/v2/bitcoin/transactions/${t.tx_hash}`,
       ).catch(() => null);
-      return r?.result.hex ? { txid: t.tx_hash, hex: r.result.hex } : null;
+      if (!r?.result.hex) return null;
+      return { txid: t.tx_hash, hex: r.result.hex, ...(t.data ? { data: t.data } : {}) };
     })
-  ).filter((x): x is { txid: string; hex: string } => x !== null);
-  console.log(`raw txs ${rawTxs.length}`);
+  ).filter((x): x is Data["rawTxs"][number] => x !== null);
+  console.log(`raw txs ${rawTxs.length} (with data ${rawTxs.filter((t) => t.data).length})`);
 
   // compose: addresses holding a Monaparty asset and some MONA
   const compose: ComposeInput[] = [];
@@ -1094,7 +1116,7 @@ async function cmdPrepare(): Promise<void> {
 
 async function cmdCheck(): Promise<void> {
   const c = loadConfig();
-  const d = readJson<Data>(dataPath, "run prepare");
+  const d = loadData();
   const targets: Target[] = opt.target ? [parseTarget(opt.target)] : ["old", "new"];
   const ids = parseCases(opt.cases, [...CASE_IDS]);
   for (const target of targets) {
@@ -1119,7 +1141,7 @@ function parseTarget(s: string | undefined): Target {
 
 async function cmdRun(): Promise<void> {
   const c = loadConfig();
-  const d = readJson<Data>(dataPath, "run prepare");
+  const d = loadData();
   const target = parseTarget(opt.target);
   const stage = opt.stage ?? die("--stage: latency, step, soak or spike");
   if (!["latency", "step", "soak", "spike"].includes(stage)) die(`unknown stage: ${stage}`);
@@ -1200,7 +1222,7 @@ async function cmdRun(): Promise<void> {
       }
     }
   } else {
-    const cases = opt.cases ? parseCases(opt.cases, []) : undefined;
+    const cases = opt.cases || opt.skip ? parseCases(opt.cases, [...CASE_IDS]) : undefined;
     const rps = opt.rps !== undefined ? num(opt.rps, "rps") : null;
     const conns = num(opt.conns ?? (rps ? "1000" : "10"), "conns");
     const durationMs = num(opt.duration ?? (stage === "soak" ? "2700" : "30"), "duration") * 1000;
