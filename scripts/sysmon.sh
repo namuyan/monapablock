@@ -10,7 +10,9 @@
 #   system.csv  ts, load1/5/15, cpu busy % and iowait % of the whole machine, memory and swap (MB),
 #               disk read/write (KB/s, from /proc/vmstat)
 #   procs.csv   ts, pid, ppid, container, comm, role, cpu % (of one core, over the interval),
-#               rss (MB), threads, args. Only processes whose comm matches SYSMON_COMM.
+#               rss (MB), threads, args. Only processes whose comm matches SYSMON_COMM, or whose
+#               command line matches SYSMON_ARGS (newer Node names its main thread "MainThread",
+#               so monapablock is found by "cli.ts" in its command line).
 #   docker.csv  ts, container, cpu %, memory (docker stats; SYSMON_DOCKER=0 to turn off)
 #
 # role: mb-serve / mb-serve-worker / mb-index / mb-addrindex (monapablock), counterblock,
@@ -18,7 +20,8 @@
 # The container is the docker container a process runs in (from its cgroup), or "-".
 set -u
 
-SYSMON_COMM="${SYSMON_COMM:-^(monacoind|python.*|counterparty.*|counterblock.*|mongod|redis-server|node|caddy|uwsgi|gunicorn)$}"
+SYSMON_COMM="${SYSMON_COMM:-^(monacoind|python.*|counterparty.*|counterblock.*|mongod|redis-server|node|node-MainThread|MainThread|caddy|uwsgi|gunicorn)$}"
+SYSMON_ARGS="${SYSMON_ARGS:-cli\.ts[[:space:]]+(serve|index|addrindex)|index\.js}"
 SYSMON_DOCKER="${SYSMON_DOCKER:-1}"
 SYSMON_CORE="${SYSMON_CORE:-monaparty-v11-main}"
 
@@ -85,7 +88,9 @@ role_of() { # comm args container ppid
     if [ "$sub" = serve ]; then
       # a worker of node:cluster: its parent is the node process of `serve`
       pargs=$(tr '\0' ' ' <"/proc/$ppid/cmdline" 2>/dev/null)
-      if [ "$(cat "/proc/$ppid/comm" 2>/dev/null)" = node ] && [[ $pargs =~ cli\.ts[[:space:]]+serve ]]; then
+      local pcomm
+      pcomm=$(cat "/proc/$ppid/comm" 2>/dev/null)
+      if [[ $pcomm =~ ^(node|node-MainThread|MainThread)$ ]] && [[ $pargs =~ cli\.ts[[:space:]]+serve ]]; then
         echo mb-serve-worker; return
       fi
     fi
@@ -143,7 +148,12 @@ sample() {
   for d in /proc/[0-9]*; do
     pid=${d#/proc/}
     read -r comm <"$d/comm" 2>/dev/null || continue
-    [[ $comm =~ $SYSMON_COMM ]] || continue
+    if ! [[ $comm =~ $SYSMON_COMM ]]; then
+      # not by name: look at the command line (bash builtins only, no fork per process)
+      local -a argv=()
+      mapfile -d '' -t argv <"$d/cmdline" 2>/dev/null || continue
+      [[ "${argv[*]}" =~ $SYSMON_ARGS ]] || continue
+    fi
     stat=$(cat "$d/stat" 2>/dev/null) || continue
     rest=${stat##*) }
     read -ra f <<<"$rest"
