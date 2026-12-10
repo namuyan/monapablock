@@ -46,13 +46,15 @@ if (card) console.log(thumbUrl(card.cid, "https://monapablock.example.org/thumb/
   "rpc_path": "/api/",
   "network": "mainnet",
   "thumb_base": "https://monapablock.example.org/thumb/",
-  "ipfs_gateway": "https://monapablock.example.org/ipfs/"
+  "ipfs_gateway": "https://monapablock.example.org/ipfs/",
+  "market_quotes": ["XMP", "MPYEN", "MONANA"]
 }
 ```
 
 ## 設定（monapablock 側）
 
 - `MB_UI`（既定 `true`）: `/ui/` を配る
+- `MB_UI_MARKET_QUOTES`（既定 `XMP,MPYEN,MONANA`）: マーケットの「相手の資産」の選択肢（`config.json` の `market_quotes`）。「すべて」はこれらの合計（`get_markets_list` は `quote_asset` を省くと XMP・XMONA 建てだけを返すため、資産ごとに呼ぶ）
 - `MB_UI_BROWSE`（既定 `false`）: モナカード・マーケット・ディスペンサーの一覧で、最初の 1 ページより先も表示する（既定では検索したときだけ）
 - `MB_THUMBS`（既定 `true`）: カード画像は monapablock の `/thumb/`（縮小版）だけを使う（原寸は最大 10 MB と重いため）。`false` で画像を出さない
 - `MB_UI_IPFS_GATEWAY`: 資産の画面の「原寸の画像を開く」の URL の先頭。`/ipfs/`（monapablock の proxy、`MB_IPFS_PROXY=true` のときの既定）か外部のゲートウェイ。`none` でリンクを出さない

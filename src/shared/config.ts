@@ -145,6 +145,8 @@ export interface Config {
    * more only for search results).
    */
   uiBrowse: boolean;
+  /** Quote assets offered by the UI's market list ("all" is the union of them). */
+  uiMarketQuotes: string[];
 }
 
 // mainnet 4130 and testnet4 14130 avoid counterblock (v9: 4100, 14100); regtest avoids 24100,
@@ -295,6 +297,7 @@ export function loadConfig(env: Env = process.env): Config {
     ui: bool(env, "MB_UI", true),
     uiIpfsGateway: uiBase(env, "MB_UI_IPFS_GATEWAY", ipfsProxy ? "/ipfs/" : null),
     uiBrowse: bool(env, "MB_UI_BROWSE", false),
+    uiMarketQuotes: list(env, "MB_UI_MARKET_QUOTES", ["XMP", "MPYEN", "MONANA"]),
   };
 }
 

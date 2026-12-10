@@ -74,6 +74,7 @@ export function uiConfig(ctx: ApiContext) {
     thumb_base: ctx.config.thumbs ? "/thumb/" : null,
     quote_assets: ctx.config.quoteAssets,
     browse: ctx.config.uiBrowse,
+    market_quotes: ctx.config.uiMarketQuotes,
   };
 }
 

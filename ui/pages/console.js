@@ -1,5 +1,6 @@
 import { api, useLoad } from "../components.js";
 import { parseJson } from "../lib/json.js";
+import { RPC_METHODS } from "../lib/rpc-methods.js";
 import { t } from "../messages.js";
 import { reactive, ref } from "../vendor/vue.esm-browser.prod.js";
 
@@ -47,8 +48,38 @@ function loadRoutes() {
   return routesPromise;
 }
 
+/** A method's or route's description and parameters (name, type, required, default, text). */
+const ArgTable = {
+  props: { description: { type: String, default: "" }, args: { type: Array, default: () => [] } },
+  template: `
+  <div class="muted small">
+    <p v-if="description">{{ description }}</p>
+    <table v-if="args && args.length" class="args">
+      <thead>
+        <tr>
+          <th>{{ $t("console.argName") }}</th>
+          <th>{{ $t("console.argType") }}</th>
+          <th>{{ $t("console.required") }}</th>
+          <th>{{ $t("console.default") }}</th>
+          <th>{{ $t("console.argDesc") }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="a in args" :key="a.name">
+          <td class="mono">{{ a.name }}</td>
+          <td class="mono">{{ a.type ?? "" }}</td>
+          <td>{{ a.required ? $t("console.yes") : "" }}</td>
+          <td class="mono">{{ a.default ?? "" }}</td>
+          <td>{{ a.description ?? "" }}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>`,
+};
+
 /** Any JSON-RPC method or API v2 GET, with the raw answer. */
 export default {
+  components: { ArgTable },
   setup() {
     const since = Date.now() - 1000;
     const form = reactive({
@@ -79,9 +110,13 @@ export default {
     loadRoutes().then((r) => {
       routes.value = r;
     });
-    return { form, result, since, routes, examples: Object.keys(EXAMPLES) };
+    return { form, result, since, routes, methodNames: Object.keys(RPC_METHODS).sort() };
   },
   computed: {
+    /** The typed JSON-RPC method's description and parameters. */
+    rpcMethod() {
+      return RPC_METHODS[this.form.method] ?? null;
+    },
     paths() {
       return Object.keys(this.routes)
         .filter((p) => !p.includes("/compose") && p !== "/v2/routes")
@@ -129,9 +164,10 @@ export default {
     <form class="stack" @submit.prevent="result.run()">
       <template v-if="form.tab === 'rpc'">
         <label>{{ $t("console.method") }}
-          <input v-model.trim="form.method" list="methods" class="mono" @change="pick">
-          <datalist id="methods"><option v-for="m in examples" :key="m" :value="m" /></datalist>
+          <input v-model.trim="form.method" list="methods" class="mono" autocomplete="off" @change="pick">
+          <datalist id="methods"><option v-for="m in methodNames" :key="m" :value="m" /></datalist>
         </label>
+        <arg-table v-if="rpcMethod" :description="rpcMethod.description" :args="rpcMethod.args" />
         <label>{{ $t("console.params") }}
           <textarea v-model="form.params" rows="6" class="mono" spellcheck="false"></textarea>
         </label>
@@ -141,29 +177,7 @@ export default {
           <input ref="path" v-model.trim="form.path" list="v2paths" class="mono" autocomplete="off" @change="pickPath">
           <datalist id="v2paths"><option v-for="p in paths" :key="p" :value="p" /></datalist>
         </label>
-        <div v-if="route" class="muted small">
-          <p v-if="route.description">{{ route.description }}</p>
-          <table v-if="route.args && route.args.length" class="args">
-            <thead>
-              <tr>
-                <th>{{ $t("console.argName") }}</th>
-                <th>{{ $t("console.argType") }}</th>
-                <th>{{ $t("console.required") }}</th>
-                <th>{{ $t("console.default") }}</th>
-                <th>{{ $t("console.argDesc") }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="a in route.args" :key="a.name">
-                <td class="mono">{{ a.name }}</td>
-                <td class="mono">{{ a.type ?? "" }}</td>
-                <td>{{ a.required ? $t("console.yes") : "" }}</td>
-                <td class="mono">{{ a.default ?? "" }}</td>
-                <td>{{ a.description ?? "" }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <arg-table v-if="route" :description="route.description" :args="route.args" />
         <label>{{ $t("console.query") }} <input v-model.trim="form.query" class="mono"></label>
       </template>
       <div><button type="submit">{{ $t("console.send") }}</button></div>

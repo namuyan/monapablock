@@ -68,6 +68,9 @@ export const ja = {
     volume: "出来高",
     supply: "供給量",
     cap: "時価総額",
+    updated: "更新",
+    order:
+      "。直近のメッセージで注文・約定のあったペアを新しい順に、残りは API の順に並べています。",
   },
   market: {
     chart: "価格（1 時間ごとの終値）",

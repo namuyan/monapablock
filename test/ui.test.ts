@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { buildMethods, DEPRECATED_METHODS } from "../src/api/methods/index.ts";
 import { MonapaClient } from "../ui/lib/client.js";
 import { classifyInput, groupDigits, normalizeQuantity } from "../ui/lib/format.js";
 import { parseJson, stringifyJson } from "../ui/lib/json.js";
+import { byUpdate, pairKey, pairUpdates } from "../ui/lib/markets.js";
 import { ipfsUrl, parseMonacard } from "../ui/lib/monacard.js";
+import { RPC_METHODS } from "../ui/lib/rpc-methods.js";
 import { coreRoot, testApi } from "./helpers/api.ts";
 
 describe("ui/lib", () => {
@@ -82,6 +85,73 @@ describe("ui/lib", () => {
       MonapaClient.curl({ method: "GET", url: "http://x/v2/" } as never),
       /^curl 'http:\/\/x\/v2\/'$/,
     );
+  });
+});
+
+describe("ui/lib/rpc-methods (API console)", () => {
+  it("lists every method the server answers, with its parameters in order", () => {
+    const served = [...buildMethods()].filter(
+      ([n]) => !(DEPRECATED_METHODS as readonly string[]).includes(n),
+    );
+    assert.deepEqual(Object.keys(RPC_METHODS).sort(), served.map(([n]) => n).sort());
+    for (const [name, def] of served) {
+      const doc = RPC_METHODS[name as keyof typeof RPC_METHODS];
+      assert.deepEqual(
+        doc.args.map((a) => a.name),
+        def.params,
+        name,
+      );
+      assert.deepEqual(
+        doc.args.filter((a) => a.required).map((a) => a.name),
+        [...(def.required ?? [])],
+        name,
+      );
+      assert.ok(doc.description, name);
+    }
+  });
+});
+
+describe("ui/lib/markets (order of the market list)", () => {
+  it("puts pairs with a recent order or match first, newest first", () => {
+    const msgs = [
+      {
+        _category: "orders",
+        _command: "insert",
+        _message_index: 1,
+        give_asset: "MPYEN",
+        get_asset: "MONANA",
+        _block_time: 1000,
+      },
+      { _category: "credits", _command: "insert", _message_index: 2, asset: "XMP" },
+      {
+        _category: "order_matches",
+        _command: "insert",
+        _message_index: 3,
+        forward_asset: "XMP",
+        backward_asset: "DAMP",
+        _block_time: 2000,
+      },
+      {
+        _category: "orders",
+        _command: "update",
+        _message_index: 4,
+        give_asset: "XMP",
+        get_asset: "FOO",
+      },
+    ];
+    const updates = pairUpdates(msgs);
+    assert.deepEqual([...updates.keys()], [pairKey("MONANA", "MPYEN"), pairKey("DAMP", "XMP")]);
+    const list = [
+      { base_asset: "AAA", quote_asset: "XMP" },
+      { base_asset: "MONANA", quote_asset: "MPYEN" },
+      { base_asset: "BBB", quote_asset: "XMP" },
+      { base_asset: "DAMP", quote_asset: "XMP" },
+    ];
+    assert.deepEqual(
+      byUpdate(list, updates).map((m) => m.base_asset),
+      ["DAMP", "MONANA", "AAA", "BBB"],
+    );
+    assert.deepEqual(byUpdate(list, pairUpdates(null)), list);
   });
 });
 

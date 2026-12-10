@@ -21,6 +21,7 @@ export const store = reactive({
     v2: true,
     ipfs_gateway: null,
     thumb_base: null,
+    market_quotes: ["XMP", "MPYEN", "MONANA"],
   },
   /** @type {import("./lib/client.js").RequestRecord[]} */
   requests: [],
