@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { CoreClient } from "../src/core-client/client.ts";
+import { RECENT_MESSAGES_KEEP } from "../src/indexer/apply.ts";
+import { type Db, getMeta, openDb, rollbackTo, setMeta } from "../src/indexer/db.ts";
+import { Indexer } from "../src/indexer/indexer.ts";
+import { createLogger } from "../src/shared/log.ts";
+import { coreRoot, on, rpc, TIP, testApi } from "./helpers/api.ts";
+import { FakeCore } from "./helpers/fake-core.ts";
+
+/**
+ * Schema 11 (load test 26-1, 26-2): recent v9 messages and every order match are indexed,
+ * so get_last_n_messages and the market list no longer ask core on every block.
+ */
+
+const cfg = { network: "regtest" as const, pollIntervalMs: 10, startBlock: 101, maxReorgDepth: 10 };
+const log = createLogger("silent", "test");
+
+let core: FakeCore;
+let db: Db;
+beforeEach(() => {
+  core = new FakeCore();
+  db = openDb(":memory:");
+});
+afterEach(async () => {
+  db.close();
+  await core.stop();
+});
+
+async function drain(ix: Indexer): Promise<void> {
+  for (let i = 0; i < 200; i++) if ((await ix.step()) === "caught_up") return;
+}
+
+const credit = (address: string, quantity: number) => ({
+  event: "CREDIT",
+  params: { address, asset: "XMP", quantity, calling_function: "send" },
+  tx_hash: null,
+});
+const newBlock = () => ({ event: "NEW_BLOCK", params: {}, tx_hash: null });
+const orderMatch = (n: number, block: number, status: string, mona = false) => ({
+  event: "ORDER_MATCH",
+  params: {
+    id: `t0${n}_t1${n}`,
+    tx0_hash: `t0${n}`,
+    tx1_hash: `t1${n}`,
+    tx0_index: n,
+    tx1_index: n + 1,
+    tx1_block_index: block,
+    forward_asset: "FOO",
+    forward_quantity: 10,
+    backward_asset: mona ? "MONA" : "XMP",
+    backward_quantity: 100000000,
+    status,
+  },
+  tx_hash: `t1${n}`,
+});
+const matchUpdate = (n: number, status: string) => ({
+  event: "ORDER_MATCH_UPDATE",
+  params: { id: `t0${n}_t1${n}`, order_match_id: `t0${n}_t1${n}`, status },
+  tx_hash: null,
+});
+
+function tables(d: Db) {
+  return {
+    recent: d.prepare("SELECT * FROM recent_messages ORDER BY event_index").all(),
+    matches: d.prepare("SELECT * FROM order_matches ORDER BY id").all(),
+    completions: d.prepare("SELECT * FROM order_match_completions ORDER BY id").all(),
+  };
+}
+
+describe("indexing recent messages and order matches", () => {
+  it("keeps v9-message events only, and order matches with their completion", async () => {
+    core.build(101, 104, "a", {
+      102: [newBlock(), credit("A", 5), orderMatch(1, 102, "completed")],
+      103: [orderMatch(3, 103, "pending", true)],
+      104: [matchUpdate(3, "completed"), credit("B", 1)],
+    });
+    const ix = new Indexer(db, new CoreClient(await core.start()), log, cfg);
+    await ix.init();
+    await drain(ix);
+    const t = tables(db) as { recent: { event: string }[]; matches: { id: string }[] } & {
+      completions: { id: string; block_index: number }[];
+    };
+    // NEW_BLOCK is not a v9 message; ORDER_MATCH_UPDATE is (order_matches update)
+    assert.deepEqual(
+      t.recent.map((r) => r.event),
+      ["CREDIT", "ORDER_MATCH", "ORDER_MATCH", "ORDER_MATCH_UPDATE", "CREDIT"],
+    );
+    assert.deepEqual(
+      t.matches.map((m) => m.id),
+      ["t01_t11", "t03_t13"],
+    );
+    assert.deepEqual(t.completions, [{ id: "t03_t13", block_index: 104 }]);
+    rollbackTo(db, 103);
+    assert.equal(tables(db).completions.length, 0);
+    assert.equal(tables(db).recent.length, 3);
+  });
+
+  it(`trims recent_messages to ${RECENT_MESSAGES_KEEP} rows`, async () => {
+    const many = Array.from({ length: RECENT_MESSAGES_KEEP + 5 }, (_, i) => credit("A", i + 1));
+    core.build(101, 102, "a", { 101: many, 102: [credit("B", 1)] });
+    const ix = new Indexer(db, new CoreClient(await core.start()), log, cfg);
+    await ix.init();
+    await drain(ix);
+    const r = db.prepare("SELECT COUNT(*) n, MAX(block_index) b FROM recent_messages").get() as {
+      n: number;
+      b: number;
+    };
+    assert.deepEqual(r, { n: RECENT_MESSAGES_KEEP, b: 102 });
+  });
+
+  it("fills an existing database once from core's events up to its tip (no reindex)", async () => {
+    core.build(101, 104, "a", {
+      102: [credit("A", 5), orderMatch(1, 102, "completed")],
+      103: [orderMatch(3, 103, "pending", true)],
+      104: [matchUpdate(3, "completed"), credit("B", 1)],
+    });
+    const url = await core.start();
+    const ix = new Indexer(db, new CoreClient(url), log, cfg);
+    await ix.init();
+    await drain(ix);
+    const indexed = tables(db);
+    // a database from before schema 11: the tables are empty and the migration asks for a fill
+    db.exec(
+      "DELETE FROM recent_messages; DELETE FROM order_matches; DELETE FROM order_match_completions;",
+    );
+    setMeta(db, "backfill_0011", "pending");
+    // core is already ahead: those events are indexed by step(), not by the fill
+    core.build(105, 105, "a", { 105: [orderMatch(5, 105, "completed")] });
+    const again = new Indexer(db, new CoreClient(url, { pageSize: 2 }), log, cfg);
+    await again.init();
+    assert.equal(getMeta(db, "backfill_0011"), null);
+    assert.deepEqual(tables(db), indexed);
+    await drain(again);
+    assert.equal(tables(db).matches.length, 3);
+  });
+});
+
+describe("serve reads them locally", () => {
+  const row = (i: number) => [
+    i,
+    TIP,
+    "CREDIT",
+    null,
+    JSON.stringify({ address: "A", asset: "XMP", quantity: i, calling_function: "send" }),
+  ];
+
+  it("get_last_n_messages does not ask core when the table has enough rows", async () => {
+    const api = testApi([coreRoot(), on("core", "/v2/events", { result: [] })]);
+    const d = api.ctx.db as Db;
+    const ins = d.prepare("INSERT INTO recent_messages VALUES (?, ?, ?, ?, ?)");
+    for (let i = 1; i <= 3; i++) ins.run(...row(i));
+    const r = await rpc(api, "get_last_n_messages", { count: 2 });
+    const msgs = r.body.result as { _message_index: number }[];
+    assert.deepEqual(
+      msgs.map((m) => m._message_index),
+      [2, 3],
+    );
+    assert.ok(!api.seen.some((s) => s.includes("/v2/events")));
+    // more than the table holds: asks core as before
+    await rpc(api, "get_last_n_messages", { count: 10 });
+    assert.ok(api.seen.some((s) => s.includes("/v2/events")));
+  });
+
+  it("get_markets_list does not fetch /v2/order_matches", async () => {
+    const api = testApi([coreRoot()]);
+    await rpc(api, "get_markets_list", {});
+    assert.ok(!api.seen.some((s) => s.includes("/v2/order_matches")));
+  });
+});

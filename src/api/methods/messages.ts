@@ -1,6 +1,6 @@
 import { BTC } from "../../shared/constants.ts";
-import { EVENT_TO_MESSAGE } from "../../shared/events.ts";
-import type { Json } from "../../shared/json.ts";
+import { EVENT_TO_MESSAGE, V9_CATEGORIES, V9_EVENTS } from "../../shared/events.ts";
+import { type Json, parseJson } from "../../shared/json.ts";
 import { cbNormalize } from "../../shared/pydecimal.ts";
 import type { ApiContext } from "../context.ts";
 import { type MethodDef, RpcError } from "../jsonrpc.ts";
@@ -16,6 +16,8 @@ import { asInt, asString, pathSafe } from "./params.ts";
  * from the public v9 node (2026-12-08). message_index is v11's event_index.
  */
 
+export { V9_EVENTS };
+
 type Row = Record<string, Json>;
 
 interface CoreEventRow {
@@ -25,38 +27,6 @@ interface CoreEventRow {
   block_index: number;
   tx_hash?: Json;
 }
-
-/** Categories v9 had (the rest of EVENT_TO_MESSAGE is new in v10/v11). */
-const V9_CATEGORIES = new Set([
-  "bet_expirations",
-  "bet_match_expirations",
-  "bet_match_resolutions",
-  "bet_matches",
-  "bets",
-  "broadcasts",
-  "btcpays",
-  "burns",
-  "cancels",
-  "credits",
-  "debits",
-  "destructions",
-  "dispensers",
-  "dispenses",
-  "dividends",
-  "issuances",
-  "order_expirations",
-  "order_match_expirations",
-  "order_matches",
-  "orders",
-  "sends",
-  "sweeps",
-]);
-
-/** v2 event names that become v9 messages. */
-export const V9_EVENTS = Object.entries(EVENT_TO_MESSAGE)
-  .filter(([, k]) => V9_CATEGORIES.has(k.category))
-  .map(([e]) => e)
-  .sort();
 
 const ORDER_KEYS = [
   "block_index",
@@ -287,11 +257,13 @@ class Enricher {
     }
     await Promise.all([
       ...[...orders].map(async (h) => {
-        const o = await this.ctx.core.get<Row>(`/v2/orders/${pathSafe(h, "order hash")}`);
+        const path = `/v2/orders/${pathSafe(h, "order hash")}`;
+        const o = await this.ctx.cache.get(path, () => this.ctx.core.get<Row>(path));
         this.orderIndex.set(h, o?.tx_index === undefined ? null : num(o.tx_index));
       }),
       ...[...dispensers].map(async (h) => {
-        const d = await this.ctx.core.get<Row>(`/v2/dispensers/${pathSafe(h, "dispenser hash")}`);
+        const path = `/v2/dispensers/${pathSafe(h, "dispenser hash")}`;
+        const d = await this.ctx.cache.get(path, () => this.ctx.core.get<Row>(path));
         this.dispensers.set(h, d ?? null);
       }),
     ]);
@@ -543,12 +515,44 @@ async function getLastNMessages(ctx: ApiContext, p: Record<string, Json>) {
   const count = asInt(p.count, "count", 100);
   if (count > 1000) throw new RpcError("The count is too damn high");
   if (count <= 0) return [];
-  const rows =
+  // once per block and count: the decorations (_balance ...) are the current state
+  return ctx.cache.get(`last-n-messages:${count}`, async () =>
+    feed(ctx, await recentEvents(ctx, count)),
+  );
+}
+
+/**
+ * The newest `count` v9-message events: from recent_messages (schema 11), or from core when
+ * the table is short (a chain with fewer messages, or right after a deep rollback). Asking
+ * core for many event names newest-first was the slowest request of the load test.
+ */
+async function recentEvents(ctx: ApiContext, count: number): Promise<CoreEventRow[]> {
+  const rows = db(ctx)
+    .prepare(
+      "SELECT event_index, block_index, event, tx_hash, params FROM recent_messages ORDER BY event_index DESC LIMIT ?",
+    )
+    .all(count) as {
+    event_index: number;
+    block_index: number;
+    event: string;
+    tx_hash: string | null;
+    params: string;
+  }[];
+  if (rows.length >= count) {
+    return rows.map((r) => ({
+      event_index: r.event_index,
+      block_index: r.block_index,
+      event: r.event,
+      tx_hash: r.tx_hash,
+      params: parseJson(r.params) as Row,
+    }));
+  }
+  return (
     (await ctx.core.get<CoreEventRow[]>("/v2/events", {
       event_name: V9_EVENTS.join(","),
       limit: count,
-    })) ?? [];
-  return feed(ctx, rows);
+    })) ?? []
+  );
 }
 
 async function getMessagesByIndex(ctx: ApiContext, p: Record<string, Json>) {

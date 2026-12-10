@@ -3,9 +3,17 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type CoreBlock, type CoreClient, CoreError } from "../core-client/client.ts";
 import type { Config } from "../shared/config.ts";
 import { DEFAULT_QUOTE_ASSETS, XCP } from "../shared/constants.ts";
+import { V9_EVENTS } from "../shared/events.ts";
 import type { Logger } from "../shared/log.ts";
 import { fetchXcpSupply } from "../shared/market.ts";
-import { applyBlock, seedNativeAssets } from "./apply.ts";
+import {
+  applyBlock,
+  bookOrderMatch,
+  bookRecentMessage,
+  indexStatements,
+  RECENT_MESSAGES_KEEP,
+  seedNativeAssets,
+} from "./apply.ts";
 import { type Db, getMeta, getStoredBlock, lastBlock, rollbackTo, setMeta } from "./db.ts";
 import { fetchExtInfo } from "./extinfo-fetch.ts";
 import { PIN_INTERVAL_MS, pinIpfs } from "./ipfs-pin.ts";
@@ -95,6 +103,7 @@ export class Indexer {
     }
     this.coreHeight = info.counterparty_height;
     await this.verifyTipEvents();
+    await this.backfill0011();
     const tradesFrom = Number(getMeta(this.db, "trades_from") ?? 0);
     if (tradesFrom > this.cfg.startBlock) {
       this.log.warn(
@@ -127,6 +136,54 @@ export class Indexer {
           "Run `monapablock reindex <height>` from before the reparse.",
       );
     }
+  }
+
+  /**
+   * Schema 11 added recent_messages and order_matches. Fill them once from core's events up
+   * to the stored tip (events do not change, so this equals indexing them), instead of a
+   * reindex. Interrupted, it starts over at the next start.
+   */
+  private async backfill0011(): Promise<void> {
+    if (getMeta(this.db, "backfill_0011") !== "pending") return;
+    const tip = lastBlock(this.db)?.block_index ?? null;
+    const t0 = Date.now();
+    this.log.info(
+      { tip },
+      "filling recent messages and order matches from counterparty-core (once)",
+    );
+    this.db.exec(
+      "DELETE FROM recent_messages; DELETE FROM order_matches; DELETE FROM order_match_completions;",
+    );
+    const s = indexStatements(this.db);
+    const mine = (e: { block_index?: number }) =>
+      tip !== null && e.block_index !== undefined && e.block_index <= tip;
+    let matches = 0;
+    await this.core.eachEventPage({ event_name: "ORDER_MATCH,ORDER_MATCH_UPDATE" }, (page) => {
+      this.db.transaction(() => {
+        for (const e of page) {
+          if (!mine(e)) continue;
+          bookOrderMatch(s, e, e.block_index as number);
+          matches++;
+        }
+      })();
+      return true;
+    });
+    let recent = 0;
+    await this.core.eachEventPage({ event_name: V9_EVENTS.join(",") }, (page) => {
+      this.db.transaction(() => {
+        for (const e of page) {
+          if (!mine(e) || recent >= RECENT_MESSAGES_KEEP) continue;
+          bookRecentMessage(s, e, e.block_index as number);
+          recent++;
+        }
+      })();
+      return recent < RECENT_MESSAGES_KEEP;
+    });
+    this.db.prepare("DELETE FROM meta WHERE key = 'backfill_0011'").run();
+    this.log.info(
+      { matchEvents: matches, recentMessages: recent, seconds: (Date.now() - t0) / 1000 },
+      "filled recent messages and order matches",
+    );
   }
 
   /** Index at most one block. */

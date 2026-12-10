@@ -6,7 +6,7 @@ import {
   ORDER_BTC_DUST_LIMIT_CUTOFF,
   XCP,
 } from "../shared/constants.ts";
-import { txStatsCategory } from "../shared/events.ts";
+import { txStatsCategory, V9_EVENT_SET } from "../shared/events.ts";
 import { type Json, parseJson, stringifyJson } from "../shared/json.ts";
 import { parseMonacardObject } from "../shared/monacard.ts";
 import { CB_PREC, cbNormalize, D } from "../shared/pydecimal.ts";
@@ -31,6 +31,14 @@ export function toBigInt(v: Json | undefined, field: string): bigint {
   throw new TypeError(`${field} is not an integer: ${String(v)}`);
 }
 
+function optBigInt(v: Json | undefined): bigint | null {
+  try {
+    return toBigInt(v, "");
+  } catch {
+    return null;
+  }
+}
+
 function str(v: Json | undefined): string | null {
   return v === null || v === undefined ? null : String(v);
 }
@@ -38,6 +46,9 @@ function str(v: Json | undefined): string | null {
 function truthy(v: Json | undefined): boolean {
   return v === true || v === 1 || v === 1n || v === "1" || v === "true";
 }
+
+/** Rows kept in recent_messages (get_last_n_messages reads at most 1,000). */
+export const RECENT_MESSAGES_KEEP = 2000;
 
 /** Rows written by applyBlock (for logs and tests). */
 export interface ApplyStats {
@@ -117,6 +128,21 @@ function prepareStatements(db: Db) {
       `UPDATE balance_changes SET quantity = ?, new_balance = ?, quantity_normalized = ?,
          new_balance_normalized = ?
        WHERE address = ? AND asset = ? AND block_index = ?`,
+    ),
+    insertRecent: db.prepare(
+      "INSERT OR REPLACE INTO recent_messages (event_index, block_index, event, tx_hash, params) VALUES (?, ?, ?, ?, ?)",
+    ),
+    trimRecent: db.prepare(
+      `DELETE FROM recent_messages WHERE event_index < (
+         SELECT event_index FROM recent_messages ORDER BY event_index DESC LIMIT 1 OFFSET ?)`,
+    ),
+    insertMatch: db.prepare(
+      `INSERT OR REPLACE INTO order_matches (id, event_index, block_index, match_block, tx_index,
+         forward_asset, forward_quantity, backward_asset, backward_quantity, completed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ),
+    insertCompletion: db.prepare(
+      "INSERT OR IGNORE INTO order_match_completions (id, block_index) VALUES (?, ?)",
     ),
     upsertTxStats: db.prepare(
       `INSERT INTO tx_stats (block_index, block_time, category, count) VALUES (?, ?, ?, 1)
@@ -205,7 +231,9 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
 
     if (e.event === "ORDER_MATCH" || e.event === "ORDER_MATCH_UPDATE") {
       if (bookTrade(s, e, height, time)) stats.trades++;
+      bookOrderMatch(s, e, height);
     }
+    if (V9_EVENT_SET.has(e.event)) bookRecentMessage(s, e, height);
 
     const category = txStatsCategory(e.event);
     if (category !== null) {
@@ -219,7 +247,50 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
       stats.txStats++;
     }
   }
+  if (events.some((e) => V9_EVENT_SET.has(e.event))) s.trimRecent.run(RECENT_MESSAGES_KEEP - 1);
   return stats;
+}
+
+/** Keep a v9-message event for get_last_n_messages (trimmed after the block). */
+export function bookRecentMessage(s: Statements, e: CoreEvent, height: number): void {
+  s.insertRecent.run(e.event_index, height, e.event, e.tx_hash, stringifyJson(e.params));
+}
+
+/**
+ * Every order match for the market list (get_markets_list, get_market_details), which v9
+ * read from counterpartyd's order_matches: the match, and its completion when it is
+ * completed later (a MONA match paid by MONAPAY).
+ */
+export function bookOrderMatch(s: Statements, e: CoreEvent, height: number): void {
+  const p = e.params;
+  if (e.event === "ORDER_MATCH") {
+    const tx0 = optBigInt(p.tx0_index);
+    const tx1 = optBigInt(p.tx1_index);
+    const fq = optBigInt(p.forward_quantity);
+    const bq = optBigInt(p.backward_quantity);
+    // core always sends these; a malformed event is skipped rather than stopping the indexer
+    if (tx0 === null || tx1 === null || fq === null || bq === null) return;
+    s.insertMatch.run(
+      matchId(p),
+      e.event_index,
+      height,
+      Number(p.tx1_block_index ?? height),
+      tx0 > tx1 ? tx0 : tx1,
+      String(p.forward_asset),
+      fq,
+      String(p.backward_asset),
+      bq,
+      str(p.status) === "completed" ? 1 : 0,
+    );
+  } else if (str(p.status) === "completed") {
+    const id = str(p.order_match_id) ?? str(p.id);
+    if (id !== null) s.insertCompletion.run(id, height);
+  }
+}
+
+/** The prepared statements of `db` (for the backfill in indexer.ts). */
+export function indexStatements(db: Db): Statements {
+  return statements(db);
 }
 
 /**

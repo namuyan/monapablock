@@ -87,3 +87,37 @@ export function txStatsCategory(event: string): string | null {
   if (kind === undefined || kind.command !== "insert") return null;
   return TX_STATS_EXCLUDED.has(kind.category) ? null : kind.category;
 }
+
+/** Categories v9 had (the rest of EVENT_TO_MESSAGE is new in v10/v11). */
+export const V9_CATEGORIES = new Set([
+  "bet_expirations",
+  "bet_match_expirations",
+  "bet_match_resolutions",
+  "bet_matches",
+  "bets",
+  "broadcasts",
+  "btcpays",
+  "burns",
+  "cancels",
+  "credits",
+  "debits",
+  "destructions",
+  "dispensers",
+  "dispenses",
+  "dividends",
+  "issuances",
+  "order_expirations",
+  "order_match_expirations",
+  "order_matches",
+  "orders",
+  "sends",
+  "sweeps",
+]);
+
+/** v2 event names that become v9 messages. */
+export const V9_EVENTS = Object.entries(EVENT_TO_MESSAGE)
+  .filter(([, k]) => V9_CATEGORIES.has(k.category))
+  .map(([e]) => e)
+  .sort();
+
+export const V9_EVENT_SET: ReadonlySet<string> = new Set(V9_EVENTS);

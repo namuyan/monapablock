@@ -487,24 +487,45 @@ interface Match {
   status: string;
 }
 
-/** Every order match (API v2), once per block. */
+/**
+ * Every order match, once per block, from the local order_matches (schema 11). Before
+ * schema 11 this fetched /v2/order_matches?status=all from core on every block and in every
+ * worker, which queued behind other requests under load (docs/SPAMTEST.md).
+ */
 async function allMatches(ctx: ApiContext): Promise<Match[]> {
   return ctx.cache.get("all-order-matches", async () => {
-    const rows =
-      (await ctx.core.getAll<Row>("/v2/order_matches", { status: "all" }, 10_000_000)) ?? [];
+    const rows = db(ctx)
+      .prepare(
+        `SELECT m.forward_asset, m.backward_asset, m.forward_quantity, m.backward_quantity,
+           m.tx_index, m.match_block,
+           (m.completed = 1 OR c.id IS NOT NULL) AS completed
+         FROM order_matches m LEFT JOIN order_match_completions c ON c.id = m.id
+         ORDER BY m.event_index DESC`, // newest first like core (ties of the pair ranking)
+      )
+      .safeIntegers(true)
+      .all() as {
+      forward_asset: string;
+      backward_asset: string;
+      forward_quantity: bigint;
+      backward_quantity: bigint;
+      tx_index: bigint;
+      match_block: bigint;
+      completed: bigint;
+    }[];
     const times = blockTimes(
       ctx,
-      rows.map((r) => matchBlock(r)),
+      rows.map((r) => Number(r.match_block)),
     );
     return rows.map((r) => ({
-      forward_asset: String(r.forward_asset),
-      backward_asset: String(r.backward_asset),
-      forward_quantity: big(r.forward_quantity),
-      backward_quantity: big(r.backward_quantity),
-      tx_index: Math.max(num(r.tx0_index), num(r.tx1_index)),
-      block_index: matchBlock(r),
-      block_time: times.get(matchBlock(r)) ?? null,
-      status: String(r.status),
+      forward_asset: r.forward_asset,
+      backward_asset: r.backward_asset,
+      forward_quantity: r.forward_quantity,
+      backward_quantity: r.backward_quantity,
+      tx_index: Number(r.tx_index),
+      block_index: Number(r.match_block),
+      block_time: times.get(Number(r.match_block)) ?? null,
+      // only "completed" is looked at (get_pairs); the other states are not kept
+      status: r.completed === 1n ? "completed" : "pending",
     }));
   });
 }

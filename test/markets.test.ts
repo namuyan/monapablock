@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { seedNativeAssets } from "../src/indexer/apply.ts";
+import { bookOrderMatch, indexStatements, seedNativeAssets } from "../src/indexer/apply.ts";
 import type { Db } from "../src/indexer/db.ts";
 import { compileMarketCaps } from "../src/indexer/marketcap.ts";
 import { DEFAULT_QUOTE_ASSETS } from "../src/shared/constants.ts";
@@ -119,25 +119,34 @@ describe("market summaries", () => {
   });
 
   it("get_markets_list ranks pairs by quote volume with price movement", async () => {
-    const match = (tx: number, block: number, f: string, fq: number, b: string, bq: number) => ({
-      tx0_index: tx,
-      tx1_index: tx + 1,
-      forward_asset: f,
-      forward_quantity: fq,
-      backward_asset: b,
-      backward_quantity: bq,
-      block_index: block,
-      status: "completed",
-    });
-    const { api, db } = setup([
-      on("core", "/v2/order_matches", {
-        result: [
-          match(1, 10, "FOO", 2, "XMP", 400000000),
-          match(3, 11, "XMP", 300000000, "FOO", 1),
-        ],
-        next_cursor: null,
-      }),
-    ]);
+    const { api, db } = setup();
+    // order matches as the indexer books them (schema 11), not from core
+    const s = indexStatements(db);
+    let ei = 100;
+    const match = (tx: number, block: number, f: string, fq: number, b: string, bq: number) =>
+      bookOrderMatch(
+        s,
+        {
+          event_index: ei++,
+          event: "ORDER_MATCH",
+          tx_hash: null,
+          params: {
+            tx0_hash: `a${tx}`,
+            tx1_hash: `b${tx}`,
+            tx0_index: tx,
+            tx1_index: tx + 1,
+            tx1_block_index: block,
+            forward_asset: f,
+            forward_quantity: fq,
+            backward_asset: b,
+            backward_quantity: bq,
+            status: "completed",
+          },
+        },
+        block,
+      );
+    match(1, 10, "FOO", 2, "XMP", 400000000);
+    match(3, 11, "XMP", 300000000, "FOO", 1);
     trade(db, 10, T0, "FOO", "XMP", 2, 4);
     trade(db, 11, T0 + 60, "FOO", "XMP", 1, 3);
     const r = await rpc(api, "get_markets_list", {});
