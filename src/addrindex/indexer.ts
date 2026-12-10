@@ -19,7 +19,7 @@ export type AddrIndexConfig = Pick<
   Config,
   "network" | "pollIntervalMs" | "addrUndoBlocks" | "addrHistory" | "addrBatch"
 > &
-  Partial<Pick<Config, "addrMempool">>;
+  Partial<Pick<Config, "addrMempool" | "addrMempoolMs">>;
 
 /** Mempool transactions fetched per pass (a flood is taken in over several passes). */
 const MEMPOOL_FETCH = 1000;
@@ -70,8 +70,8 @@ export class AddrIndexer {
   private readonly stmt;
   /** Monacoin Core's height at the last step (for the progress log). */
   private chainHeight: number | null = null;
-  /** Transactions in the mempool mirror (blocks skip its cleanup while 0). */
-  private mempoolTxs = 0;
+  /** txids in the mempool mirror (kept in memory; blocks skip its cleanup while empty). */
+  private readonly mempoolKnown = new Set<string>();
 
   constructor(db: AddrDb, rpc: JsonRpcClient, log: Logger, cfg: AddrIndexConfig) {
     this.db = db;
@@ -111,7 +111,6 @@ export class AddrIndexer {
       pruneUndo: db.prepare("DELETE FROM undo WHERE height <= ?"),
       pruneBlocks: db.prepare("DELETE FROM blocks WHERE height <= ?"),
       getMeta: db.prepare("SELECT value FROM meta WHERE key = ?"),
-      mempoolTxids: db.prepare("SELECT txid FROM mempool_tx"),
       addMempoolTx: db.prepare("INSERT OR IGNORE INTO mempool_tx (txid, seen) VALUES (?, ?)"),
       addMempoolOut: db.prepare(
         "INSERT OR REPLACE INTO mempool_out (txid, vout, script_key, value) VALUES (?, ?, ?, ?)",
@@ -172,7 +171,7 @@ export class AddrIndexer {
       this.db.exec("DELETE FROM mempool_tx; DELETE FROM mempool_out; DELETE FROM mempool_spent;");
       this.bumpMempoolSeq();
     })();
-    this.mempoolTxs = 0;
+    this.mempoolKnown.clear();
     // the stored tip must be known to Monacoin Core (a regtest genesis is the same every time,
     // so comparing genesis is not enough)
     const tip = this.tip();
@@ -237,7 +236,7 @@ export class AddrIndexer {
   ): void {
     const s = this.stmt;
     for (const tx of block.txs) {
-      if (this.mempoolTxs > 0) this.dropMempoolTx(tx.txid);
+      if (this.mempoolKnown.size > 0) this.dropMempoolTx(tx.txid);
       const keys = new Map<string, Buffer>();
       for (const input of tx.ins) {
         if (input.coinbase) continue;
@@ -315,7 +314,8 @@ export class AddrIndexer {
   }
 
   private dropMempoolTx(txid: Buffer): void {
-    if (this.stmt.delMempoolTx.run(txid).changes > 0) this.mempoolTxs--;
+    this.mempoolKnown.delete(txid.toString("hex"));
+    this.stmt.delMempoolTx.run(txid);
     this.stmt.delMempoolOuts.run(txid);
     this.stmt.delMempoolSpent.run(txid);
   }
@@ -328,9 +328,7 @@ export class AddrIndexer {
   async syncMempool(): Promise<{ added: number; dropped: number }> {
     const now = (await this.rpc.call<string[]>("getrawmempool", [])) ?? [];
     const current = new Set(now);
-    const known = new Set(
-      (this.stmt.mempoolTxids.all() as { txid: Buffer }[]).map((r) => r.txid.toString("hex")),
-    );
+    const known = this.mempoolKnown;
     const gone = [...known].filter((t) => !current.has(t));
     const fresh = now.filter((t) => !known.has(t)).slice(0, MEMPOOL_FETCH);
     const txs = await this.fetchMempoolTxs(fresh);
@@ -341,7 +339,8 @@ export class AddrIndexer {
       for (const t of gone) this.dropMempoolTx(Buffer.from(t, "hex"));
       // outputs first: a child may come before its parent in the same pass
       for (const tx of txs) {
-        if (s.addMempoolTx.run(tx.txid, seen).changes > 0) this.mempoolTxs++;
+        s.addMempoolTx.run(tx.txid, seen);
+        known.add(tx.txid.toString("hex"));
         tx.outs.forEach((out, vout) => {
           if (out.script.length > 0 && out.script[0] === 0x6a) return; // OP_RETURN
           s.addMempoolOut.run(tx.txid, vout, scriptKey(out.script), out.value);
@@ -422,7 +421,9 @@ export class AddrIndexer {
   private async mempoolPass(): Promise<void> {
     try {
       const r = await this.syncMempool();
-      if (r.added > 0 || r.dropped > 0) this.log.debug({ ...r, size: this.mempoolTxs }, "mempool");
+      if (r.added > 0 || r.dropped > 0) {
+        this.log.debug({ ...r, size: this.mempoolKnown.size }, "mempool");
+      }
     } catch (e) {
       this.log.warn({ err: (e as Error).message }, "mempool sync failed");
     }
@@ -476,8 +477,13 @@ export class AddrIndexer {
         }
         if (n === 0 && wasSyncing) this.checkpoint();
         wasSyncing = n > 0;
-        if (n === 0 && this.cfg.addrMempool) await this.mempoolPass();
-        if (n === 0) await sleep(this.cfg.pollIntervalMs, undefined, { signal }).catch(() => {});
+        const mempool = n === 0 && this.cfg.addrMempool === true;
+        if (mempool) await this.mempoolPass();
+        // at the tip with the mempool mirror, blocks are checked as often as the mempool
+        const wait = mempool
+          ? Math.min(this.cfg.pollIntervalMs, this.cfg.addrMempoolMs ?? 1000)
+          : this.cfg.pollIntervalMs;
+        if (n === 0) await sleep(wait, undefined, { signal }).catch(() => {});
       } catch (e) {
         if (e instanceof AddrIndexError) throw e;
         this.log.warn({ err: (e as Error).message, retryMs: delay }, "addrindex step failed");
