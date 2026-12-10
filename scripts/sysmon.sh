@@ -165,11 +165,13 @@ sample() {
       pct=$(( dtk * 100 * 1000 / HZ / dt ))  # tenths of a percent (dt in 1/100 s)
       rss=$(( f[21] * PAGE_KB / 1024 ))
       thr=${f[17]}
-      args=$(tr '\0' ' ' <"$d/cmdline" 2>/dev/null | cut -c1-120)
-      args=${args//,/;}
-      args=${args//\"/}
+      # the role from the whole command line (a long node path pushes "serve" past the cut)
+      args=$(tr '\0' ' ' <"$d/cmdline" 2>/dev/null)
       ctr=$(container_of "$pid")
       role=$(role_of "$comm" "$args" "$ctr" "${f[1]}")
+      args=${args:0:160}
+      args=${args//,/;}
+      args=${args//\"/}
       printf '%s,%s,%s,%s,%s,%s,%d.%d,%s,%s,"%s"\n' "$ts" "$pid" "${f[1]}" "$ctr" "$comm" "$role" \
         $((pct / 10)) $((pct % 10)) "$rss" "$thr" "${args% }" >>"$out/procs.csv"
     fi
