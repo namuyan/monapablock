@@ -168,3 +168,35 @@ describe("serve reads them locally", () => {
     assert.ok(!api.seen.some((s) => s.includes("/v2/order_matches")));
   });
 });
+
+describe("per-block JSON cache of large answers (26-2)", () => {
+  it("serializes once per block, answers each id, does not keep errors", async () => {
+    const api = testApi([coreRoot()]);
+    const d = api.ctx.db as Db;
+    const ins = d.prepare("INSERT INTO recent_messages VALUES (?, ?, ?, ?, ?)");
+    for (let i = 1; i <= 3; i++)
+      ins.run(i, TIP, "CREDIT", null, JSON.stringify({ address: "A", asset: "XMP", quantity: i }));
+    const call = (id: number | string, count: unknown) =>
+      api.app.inject({
+        method: "POST",
+        url: "/api/",
+        payload: JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          method: "get_last_n_messages",
+          params: { count },
+        }),
+      });
+    const a = JSON.parse((await call(1, 2)).body);
+    // the table changes, but the block does not: the cached text is answered
+    d.prepare("DELETE FROM recent_messages").run();
+    const b = JSON.parse((await call("x", 2)).body);
+    assert.equal(a.id, 1);
+    assert.equal(b.id, "x");
+    assert.deepEqual(b.result, a.result);
+    assert.equal(a.result.length, 2);
+    const bad = JSON.parse((await call(2, 5000)).body);
+    assert.match(String(bad.error.data.message), /too damn high/);
+    assert.equal(JSON.parse((await call(3, 5000)).body).error.code, -32000);
+  });
+});

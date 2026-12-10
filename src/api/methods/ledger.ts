@@ -228,15 +228,14 @@ export const ledgerMethods: Record<string, MethodDef> = {
   get_normalized_balances: {
     params: ["addresses"],
     required: ["addresses"],
+    cache: "block",
     fn: (p, ctx) => {
       const addresses = asStringList(
         p.addresses,
         "addresses must be a list of addresses, even if it just contains one address",
       );
       if (addresses.length === 0) throw new RpcError("Invalid address list supplied");
-      return ctx.cache.get(`nb:${addresses.join(",")}`, () =>
-        getNormalizedBalances(ctx, addresses),
-      );
+      return getNormalizedBalances(ctx, addresses);
     },
   },
   get_escrowed_balances: {

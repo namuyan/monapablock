@@ -8,7 +8,7 @@ import Fastify, {
 } from "fastify";
 import { esploraTxs, esploraUtxos } from "../esplora/esplora.ts";
 import { addressToScript } from "../shared/address.ts";
-import { stringifyJson } from "../shared/json.ts";
+import { stringifyJson, toJsonText } from "../shared/json.ts";
 import { type ApiContext, isCaughtUp, isCoreCaughtUp } from "./context.ts";
 import { ipfsHandler } from "./ipfs-proxy.ts";
 import { handleRpc, indexUnavailable, type MethodDef, RpcError } from "./jsonrpc.ts";
@@ -49,7 +49,7 @@ function cors(ctx: ApiContext, reply: FastifyReply): void {
 }
 
 function json(reply: FastifyReply, status: number, body: unknown) {
-  return reply.code(status).type("application/json").send(stringifyJson(body));
+  return reply.code(status).type("application/json").send(toJsonText(body));
 }
 
 function clientIp(ctx: ApiContext, req: FastifyRequest): string {

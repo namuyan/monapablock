@@ -686,10 +686,6 @@ async function getOrderBookBuysell(ctx: ApiContext, p: Record<string, Json>) {
   return result;
 }
 
-function cacheKey(name: string, p: Record<string, Json>): string {
-  return `${name}:${JSON.stringify(p, (_k, v) => (typeof v === "bigint" ? v.toString() : v))}`;
-}
-
 export const dexMethods: Record<string, MethodDef> = {
   get_base_quote_asset: {
     params: ["asset1", "asset2"],
@@ -708,21 +704,25 @@ export const dexMethods: Record<string, MethodDef> = {
   get_market_trades: {
     params: ["asset1", "asset2", "addresses", "limit"],
     required: ["asset1", "asset2"],
-    fn: (p, ctx) => ctx.cache.get(cacheKey("mt", p), () => getMarketTrades(ctx, p)),
+    cache: "block",
+    fn: (p, ctx) => getMarketTrades(ctx, p),
   },
   get_market_orders: {
     params: ["asset1", "asset2", "addresses", "min_fee_provided", "max_fee_required"],
     required: ["asset1", "asset2"],
-    fn: (p, ctx) => ctx.cache.get(cacheKey("mo", p), () => getMarketOrders(ctx, p)),
+    cache: "block",
+    fn: (p, ctx) => getMarketOrders(ctx, p),
   },
   get_order_book_simple: {
     params: ["asset1", "asset2", "min_pct_fee_provided", "max_pct_fee_required"],
     required: ["asset1", "asset2"],
-    fn: (p, ctx) => ctx.cache.get(cacheKey("obs", p), () => getOrderBookSimple(ctx, p)),
+    cache: "block",
+    fn: (p, ctx) => getOrderBookSimple(ctx, p),
   },
   get_order_book_buysell: {
     params: ["buy_asset", "sell_asset", "pct_fee_provided", "pct_fee_required"],
     required: ["buy_asset", "sell_asset"],
-    fn: (p, ctx) => ctx.cache.get(cacheKey("obb", p), () => getOrderBookBuysell(ctx, p)),
+    cache: "block",
+    fn: (p, ctx) => getOrderBookBuysell(ctx, p),
   },
 };

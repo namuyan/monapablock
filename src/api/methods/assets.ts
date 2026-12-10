@@ -295,7 +295,8 @@ export const assetMethods: Record<string, MethodDef> = {
   },
   get_assets_names_and_longnames: {
     params: [],
-    fn: (_p, ctx) => ctx.cache.get("assets-names", async () => getAssetsNamesAndLongnames(ctx)),
+    cache: "block",
+    fn: (_p, ctx) => getAssetsNamesAndLongnames(ctx),
   },
   get_asset_history: {
     params: ["asset", "reverse"],

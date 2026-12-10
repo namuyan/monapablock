@@ -23,7 +23,6 @@ import {
   getMarketOrders,
   getMarketTrades,
   intOut,
-  matchBlock,
   num,
 } from "./dex.ts";
 import { asInt, asString } from "./params.ts";
@@ -754,7 +753,7 @@ async function getMarketsList(ctx: ApiContext, p: Record<string, Json>) {
       base_divisibility: supplyOf(sup, pair.base_asset)[1],
       quote_divisibility: supplyOf(sup, pair.quote_asset)[1],
       market_cap: D(supply).mul(PyDec.parse(price)).toFixed(4),
-      with_image: extInfoDoc(db(ctx), pair.base_asset)?.info_data.valid_image ? true : false,
+      with_image: !!extInfoDoc(db(ctx), pair.base_asset)?.info_data.valid_image,
     };
     if (market.base_asset === XCP && market.quote_asset === BTC) markets.unshift(market);
     else markets.push(market);
@@ -807,10 +806,6 @@ async function getMarketDetails(ctx: ApiContext, p: Record<string, Json>) {
   };
 }
 
-function key(name: string, p: Record<string, Json>): string {
-  return `${name}:${JSON.stringify(p, (_k, v) => (typeof v === "bigint" ? v.toString() : v))}`;
-}
-
 export const marketMethods: Record<string, MethodDef> = {
   get_market_price_summary: {
     params: ["asset1", "asset2", "with_last_trades"],
@@ -836,11 +831,13 @@ export const marketMethods: Record<string, MethodDef> = {
   },
   get_markets_list: {
     params: ["quote_asset", "order_by"],
-    fn: (p, ctx) => ctx.cache.get(key("ml", p), () => getMarketsList(ctx, p)),
+    cache: "block",
+    fn: (p, ctx) => getMarketsList(ctx, p),
   },
   get_market_details: {
     params: ["asset1", "asset2", "min_fee_provided", "max_fee_required"],
     required: ["asset1", "asset2"],
-    fn: (p, ctx) => ctx.cache.get(key("md", p), () => getMarketDetails(ctx, p)),
+    cache: "block",
+    fn: (p, ctx) => getMarketDetails(ctx, p),
   },
 };

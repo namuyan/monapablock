@@ -24,3 +24,16 @@ export function stringifyJson(value: unknown): string {
   if (out === undefined) throw new TypeError("value is not serializable to JSON");
   return out;
 }
+
+/** JSON text that is already serialized (sent as is; see the per-block RPC cache). */
+export class RawJson {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+/** stringifyJson, but RawJson is sent as its text. */
+export function toJsonText(value: unknown): string {
+  return value instanceof RawJson ? value.text : stringifyJson(value);
+}

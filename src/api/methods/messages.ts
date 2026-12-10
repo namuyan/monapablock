@@ -515,10 +515,7 @@ async function getLastNMessages(ctx: ApiContext, p: Record<string, Json>) {
   const count = asInt(p.count, "count", 100);
   if (count > 1000) throw new RpcError("The count is too damn high");
   if (count <= 0) return [];
-  // once per block and count: the decorations (_balance ...) are the current state
-  return ctx.cache.get(`last-n-messages:${count}`, async () =>
-    feed(ctx, await recentEvents(ctx, count)),
-  );
+  return feed(ctx, await recentEvents(ctx, count));
 }
 
 /**
@@ -748,6 +745,8 @@ async function getRawTransactions(ctx: ApiContext, p: Record<string, Json>) {
 export const messageMethods: Record<string, MethodDef> = {
   get_last_n_messages: {
     params: ["count"],
+    // per block: the decorations (_balance ...) are the current state
+    cache: "block",
     fn: (p, ctx) => getLastNMessages(ctx, p),
   },
   get_messagefeed_messages_by_index: {

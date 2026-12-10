@@ -1,4 +1,4 @@
-import { type Json, parseJson } from "../shared/json.ts";
+import { type Json, parseJson, RawJson, stringifyJson } from "../shared/json.ts";
 import { type ApiContext, isCaughtUp } from "./context.ts";
 
 /**
@@ -19,6 +19,12 @@ export interface MethodDef {
   /** Names that must be present. */
   required?: readonly string[];
   fn: (params: Params, ctx: ApiContext, req: RequestInfo) => Promise<unknown> | unknown;
+  /**
+   * "block": the result depends only on the params and the indexed block, so its JSON text
+   * is cached until the next block (ctx.cache) and shared by every caller. Large answers
+   * (get_markets_list ~160 KB) are then serialized once per block, not per request.
+   */
+  cache?: "block";
 }
 
 /** A failure reported to the caller as counterblock's "Server error" (python Exception). */
@@ -136,6 +142,16 @@ export async function handleRpc(
   }
 
   try {
+    if (def.cache === "block") {
+      const method = request.method;
+      const text = await ctx.cache.get(`rpc:${method}:${stringifyJson(params)}`, async () =>
+        stringifyJson((await def.fn(params, ctx, req)) ?? null),
+      );
+      return {
+        status: 200,
+        body: new RawJson(`{"jsonrpc":"2.0","result":${text},"id":${stringifyJson(id)}}`),
+      };
+    }
     const result = await def.fn(params, ctx, req);
     return { status: 200, body: { jsonrpc: "2.0", result: result ?? null, id } };
   } catch (e) {
