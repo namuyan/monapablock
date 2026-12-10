@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import Database from "better-sqlite3";
 import { sniffType } from "../src/api/ipfs-proxy.ts";
 import type { CoreBlock, CoreEvent } from "../src/core-client/client.ts";
 import { applyBlock, seedNativeAssets } from "../src/indexer/apply.ts";
-import { type Db, loadMigrations, migrate, openDb, rollbackTo } from "../src/indexer/db.ts";
+import { type Db, openDb, rollbackTo } from "../src/indexer/db.ts";
 import { pinIpfs } from "../src/indexer/ipfs-pin.ts";
 import type { Json } from "../src/shared/json.ts";
 import {
@@ -146,33 +145,6 @@ describe("monacard: index", () => {
     );
     assert.equal(isKnownCid(db, DAMP_CID), true);
     assert.equal(isKnownCid(db, `Qm${"b".repeat(44)}`), false);
-  });
-
-  it("schema 10 builds the same rows from asset_descriptions", () => {
-    const db = setup();
-    const old = new Database(":memory:");
-    migrate(
-      old,
-      loadMigrations().filter((m) => m.version <= 6),
-    );
-    for (const table of ["asset_history", "asset_descriptions"]) {
-      for (const row of db.prepare(`SELECT * FROM ${table}`).all() as Record<string, unknown>[]) {
-        const cols = Object.keys(row);
-        old
-          .prepare(
-            `INSERT INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`,
-          )
-          .run(...Object.values(row));
-      }
-    }
-    migrate(old);
-    const q = "SELECT * FROM monacards ORDER BY event_index";
-    const norm = (rows: unknown[]) =>
-      (rows as { card: string | null }[]).map((r) => ({
-        ...r,
-        card: r.card === null ? null : JSON.parse(r.card),
-      }));
-    assert.deepEqual(norm(old.prepare(q).all()), norm(db.prepare(q).all()));
   });
 });
 

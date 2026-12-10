@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import Database from "better-sqlite3";
 import type { CoreBlock, CoreEvent } from "../src/core-client/client.ts";
 import { applyBlock, seedNativeAssets } from "../src/indexer/apply.ts";
-import { type Db, loadMigrations, migrate, openDb, rollbackTo } from "../src/indexer/db.ts";
+import { type Db, openDb, rollbackTo } from "../src/indexer/db.ts";
 import type { Json } from "../src/shared/json.ts";
 import { replayTracked } from "../src/shared/tracked.ts";
 import { ADDR, coreRoot, fixture, rpc, testApi } from "./helpers/api.ts";
@@ -107,35 +106,7 @@ describe("M4 indexing", () => {
     assert.deepEqual(owners(), [`REALCOIN:${ADDR}@100`]);
   });
 
-  it("backfills asset_owners from asset_history when migrating to schema 4", () => {
-    const db = openDb(":memory:");
-    seedNativeAssets(db);
-    history(db);
-    const expected = db.prepare("SELECT * FROM asset_owners ORDER BY event_index").all();
-    // rebuild the same data on schema 3, then migrate
-    const old = openDbAt(3);
-    seedNativeAssets3(old);
-    for (const table of ["blocks", "assets", "asset_history"]) {
-      for (const row of db.prepare(`SELECT * FROM ${table} WHERE block_index > 0`).all() as Record<
-        string,
-        unknown
-      >[]) {
-        const cols = Object.keys(row);
-        old
-          .prepare(
-            `INSERT OR IGNORE INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`,
-          )
-          .run(...Object.values(row));
-      }
-    }
-    migrate(old);
-    assert.deepEqual(
-      old.prepare("SELECT * FROM asset_owners ORDER BY event_index").all(),
-      expected,
-    );
-  });
-
-  it("keeps no longname for non-fungible assets (schema 5 clears old rows)", () => {
+  it("keeps no longname for non-fungible assets (like tracked_assets)", () => {
     const db = openDb(":memory:");
     seedNativeAssets(db);
     history(db);
@@ -149,29 +120,6 @@ describe("M4 indexing", () => {
       { asset: "REALCOIN", asset_longname: null },
     ];
     assert.deepEqual(longnames(db), expected);
-    const old = openDbAt(4);
-    seedNativeAssets3(old);
-    for (const table of ["blocks", "asset_history"]) {
-      for (const row of db.prepare(`SELECT * FROM ${table} WHERE block_index > 0`).all() as Record<
-        string,
-        unknown
-      >[]) {
-        const cols = Object.keys(row);
-        old
-          .prepare(
-            `INSERT INTO ${table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`,
-          )
-          .run(...Object.values(row));
-      }
-    }
-    // schema 4 stored the v11 longname of the first issuance, non-fungible or not
-    old
-      .prepare(
-        "INSERT INTO assets VALUES ('REALCOIN', NULL, 0, 100), ('A100', 'GROUP', 0, 103), ('A200', 'REALCOIN.SUB', 1, 103)",
-      )
-      .run();
-    migrate(old);
-    assert.deepEqual(longnames(old), expected);
   });
 
   it("sums normalized balances message by message like counterblock", () => {
@@ -199,22 +147,6 @@ describe("M4 indexing", () => {
     assert.equal(rows[1]?.new_balance_normalized, 123.45679 + 123.45679 - 0.1);
   });
 });
-
-/** A fresh in-memory database at an older schema. */
-function openDbAt(version: number): Db {
-  const db = new Database(":memory:");
-  migrate(
-    db,
-    loadMigrations().filter((m) => m.version <= version),
-  );
-  return db;
-}
-
-function seedNativeAssets3(db: Db) {
-  db.prepare(
-    "INSERT INTO assets (asset, asset_longname, divisible, block_index) VALUES ('MONA', NULL, 1, 0), ('XMP', NULL, 1, 0)",
-  ).run();
-}
 
 describe("M4 tracked assets (replay)", () => {
   it("follows parse_issuance's branches", () => {

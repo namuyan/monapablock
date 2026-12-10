@@ -7,7 +7,7 @@ import {
   XCP,
 } from "../shared/constants.ts";
 import { txStatsCategory, V9_EVENT_SET } from "../shared/events.ts";
-import { type Json, parseJson, stringifyJson } from "../shared/json.ts";
+import { type Json, stringifyJson } from "../shared/json.ts";
 import { parseMonacardObject } from "../shared/monacard.ts";
 import { CB_PREC, cbNormalize, D } from "../shared/pydecimal.ts";
 import { isFungible } from "../shared/tracked.ts";
@@ -108,10 +108,13 @@ function prepareStatements(db: Db) {
       "INSERT INTO asset_owners (event_index, asset, owner, block_index) VALUES (?, ?, ?, ?)",
     ),
     getAsset: db.prepare("SELECT divisible FROM assets WHERE asset = ?"),
-    insertMonaMatch: db.prepare(
-      "INSERT OR REPLACE INTO mona_order_matches (id, block_index, params) VALUES (?, ?, ?)",
-    ),
-    getMonaMatch: db.prepare("SELECT params FROM mona_order_matches WHERE id = ?"),
+    getMatch: db
+      .prepare(
+        `SELECT id, tx0_index, tx1_index, tx0_address, tx1_address,
+           forward_asset, forward_quantity, backward_asset, backward_quantity
+         FROM order_matches WHERE id = ?`,
+      )
+      .safeIntegers(true),
     insertTrade: db.prepare(
       `INSERT INTO trades (message_index, block_index, block_time, order_match_id,
          order_match_tx0_index, order_match_tx1_index, order_match_tx0_address, order_match_tx1_address,
@@ -137,9 +140,10 @@ function prepareStatements(db: Db) {
          SELECT event_index FROM recent_messages ORDER BY event_index DESC LIMIT 1 OFFSET ?)`,
     ),
     insertMatch: db.prepare(
-      `INSERT OR REPLACE INTO order_matches (id, event_index, block_index, match_block, tx_index,
+      `INSERT OR REPLACE INTO order_matches (id, event_index, block_index, match_block,
+         tx0_index, tx1_index, tx0_address, tx1_address,
          forward_asset, forward_quantity, backward_asset, backward_quantity, completed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ),
     insertCompletion: db.prepare(
       "INSERT OR IGNORE INTO order_match_completions (id, block_index) VALUES (?, ?)",
@@ -230,8 +234,8 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
     }
 
     if (e.event === "ORDER_MATCH" || e.event === "ORDER_MATCH_UPDATE") {
-      if (bookTrade(s, e, height, time)) stats.trades++;
       bookOrderMatch(s, e, height);
+      if (bookTrade(s, e, height, time)) stats.trades++;
     }
     if (V9_EVENT_SET.has(e.event)) bookRecentMessage(s, e, height);
 
@@ -264,29 +268,60 @@ function bookRecentMessage(s: Statements, e: CoreEvent, height: number): void {
 export function bookOrderMatch(s: Statements, e: CoreEvent, height: number): void {
   const p = e.params;
   if (e.event === "ORDER_MATCH") {
-    const tx0 = optBigInt(p.tx0_index);
-    const tx1 = optBigInt(p.tx1_index);
-    const fq = optBigInt(p.forward_quantity);
-    const bq = optBigInt(p.backward_quantity);
+    const m = matchOf(p);
     // core always sends these; a malformed event is skipped rather than stopping the indexer
-    if (tx0 === null || tx1 === null || fq === null || bq === null) return;
+    if (m === null) return;
     s.insertMatch.run(
-      matchId(p),
+      m.id,
       e.event_index,
       height,
       Number(p.tx1_block_index ?? height),
-      // biome-ignore lint/complexity/useMathMinMax: Math.max does not take bigint
-      tx0 > tx1 ? tx0 : tx1,
-      String(p.forward_asset),
-      fq,
-      String(p.backward_asset),
-      bq,
+      m.tx0_index,
+      m.tx1_index,
+      m.tx0_address,
+      m.tx1_address,
+      m.forward_asset,
+      m.forward_quantity,
+      m.backward_asset,
+      m.backward_quantity,
       str(p.status) === "completed" ? 1 : 0,
     );
   } else if (str(p.status) === "completed") {
     const id = str(p.order_match_id) ?? str(p.id);
     if (id !== null) s.insertCompletion.run(id, height);
   }
+}
+
+/** What a trade needs of an order match (an ORDER_MATCH event or an order_matches row). */
+interface Match {
+  id: string;
+  tx0_index: bigint;
+  tx1_index: bigint;
+  tx0_address: string | null;
+  tx1_address: string | null;
+  forward_asset: string;
+  forward_quantity: bigint;
+  backward_asset: string;
+  backward_quantity: bigint;
+}
+
+function matchOf(p: Record<string, Json>): Match | null {
+  const tx0 = optBigInt(p.tx0_index);
+  const tx1 = optBigInt(p.tx1_index);
+  const fq = optBigInt(p.forward_quantity);
+  const bq = optBigInt(p.backward_quantity);
+  if (tx0 === null || tx1 === null || fq === null || bq === null) return null;
+  return {
+    id: matchId(p),
+    tx0_index: tx0,
+    tx1_index: tx1,
+    tx0_address: str(p.tx0_address),
+    tx1_address: str(p.tx1_address),
+    forward_asset: String(p.forward_asset),
+    forward_quantity: fq,
+    backward_asset: String(p.backward_asset),
+    backward_quantity: bq,
+  };
 }
 
 /** The prepared statements of `db` (tests book order matches with them). */
@@ -373,15 +408,13 @@ function applyBalanceChange(
   const last = s.lastBalance.get(address, asset) as LastBalance | undefined;
   const div = divisible(s, asset);
   const qn = div === true ? Number(cbNormalize(delta, true)) : null;
-  const lastNorm = (l: LastBalance): number =>
-    l.new_balance_normalized ?? Number(cbNormalize(l.new_balance, true));
+  // a divisible asset's rows always carry the normalized columns
+  const lastNorm = (l: LastBalance): number => l.new_balance_normalized ?? 0;
   if (last !== undefined && Number(last.block_index) === height) {
     s.updateBalance.run(
       last.quantity + delta,
       last.new_balance + delta,
-      qn === null
-        ? null
-        : (last.quantity_normalized ?? Number(cbNormalize(last.quantity, true))) + qn,
+      qn === null ? null : (last.quantity_normalized ?? 0) + qn,
       qn === null ? null : lastNorm(last) + qn,
       address,
       asset,
@@ -408,32 +441,28 @@ function matchId(p: Record<string, Json>): string {
 
 /**
  * counterblock modules/dex parse_trade_book: a trade is an order match without MONA
- * (completed when inserted) or a MONA match updated to completed (its MONAPAY). MONA
- * matches are kept in mona_order_matches until then. Returns true if a trade was written.
+ * (completed when inserted) or a MONA match updated to completed (its MONAPAY), read back
+ * from order_matches. Returns true if a trade was written.
  */
 function bookTrade(s: Statements, e: CoreEvent, height: number, time: number): boolean {
   const p = e.params;
-  let match: Record<string, Json>;
+  let match: Match | null;
   if (e.event === "ORDER_MATCH") {
-    if (p.forward_asset === BTC || p.backward_asset === BTC) {
-      s.insertMonaMatch.run(matchId(p), height, stringifyJson(p));
-      return false;
-    }
+    if (p.forward_asset === BTC || p.backward_asset === BTC) return false; // at its MONAPAY
     if (str(p.status) !== "completed") return false;
-    match = p;
+    match = matchOf(p);
   } else {
     if (str(p.status) !== "completed") return false;
     const id = str(p.order_match_id) ?? str(p.id);
-    const row =
-      id === null ? undefined : (s.getMonaMatch.get(id) as { params: string } | undefined);
-    if (row === undefined) return false; // matched before the start block
-    match = parseJson(row.params) as Record<string, Json>;
+    // undefined: matched before the start block
+    match = id === null ? null : ((s.getMatch.get(id) as Match | undefined) ?? null);
   }
+  if (match === null) return false;
 
-  const forwardAsset = String(match.forward_asset);
-  const backwardAsset = String(match.backward_asset);
-  const forwardQuantity = toBigInt(match.forward_quantity, "forward_quantity");
-  const backwardQuantity = toBigInt(match.backward_quantity, "backward_quantity");
+  const forwardAsset = match.forward_asset;
+  const backwardAsset = match.backward_asset;
+  const forwardQuantity = match.forward_quantity;
+  const backwardQuantity = match.backward_quantity;
   if (
     (forwardAsset === BTC && forwardQuantity <= ORDER_BTC_DUST_LIMIT_CUTOFF) ||
     (backwardAsset === BTC && backwardQuantity <= ORDER_BTC_DUST_LIMIT_CUTOFF)
@@ -456,11 +485,11 @@ function bookTrade(s: Statements, e: CoreEvent, height: number, time: number): b
     e.event_index,
     height,
     time,
-    matchId(match),
-    toBigInt(match.tx0_index, "tx0_index"),
-    toBigInt(match.tx1_index, "tx1_index"),
-    str(match.tx0_address),
-    str(match.tx1_address),
+    match.id,
+    match.tx0_index,
+    match.tx1_index,
+    match.tx0_address,
+    match.tx1_address,
     base,
     quote,
     forwardIsBase ? forwardQuantity : backwardQuantity,

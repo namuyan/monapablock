@@ -189,17 +189,20 @@ describe("serve without monapablock.db", () => {
     }
   });
 
-  it("an old schema stays 503", async () => {
+  it("a database from a development version stays 503", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "mb-noindex-"));
     try {
       const file = path.join(dir, "monapablock.db");
       const old = new Database(file);
-      old.pragma("user_version = 1");
+      old.pragma("user_version = 11"); // application_id 0
       old.close();
       const api = testApi([coreRoot()], { MB_DATA_DIR: dir }, TIP, { indexDbFromDisk: true });
       const r = await rpc(api, "get_chain_block_height");
       assert.equal(r.status, 503);
-      assert.match(String((r.body as { data: string }).data), /schema 1 does not match/);
+      assert.match(
+        String((r.body as { data: string }).data),
+        /development version of monapablock \(schema 11\); delete it/,
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
     }

@@ -519,7 +519,7 @@ async function getLastNMessages(ctx: ApiContext, p: Record<string, Json>) {
 }
 
 /**
- * The newest `count` v9-message events: from recent_messages (schema 11), or from core when
+ * The newest `count` v9-message events: from recent_messages, or from core when
  * the table is short (a chain with fewer messages, or right after a deep rollback). Asking
  * core for many event names newest-first was the slowest request of the load test.
  */

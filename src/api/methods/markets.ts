@@ -487,16 +487,16 @@ interface Match {
 }
 
 /**
- * Every order match, once per block, from the local order_matches (schema 11). Before
- * schema 11 this fetched /v2/order_matches?status=all from core on every block and in every
- * worker, which queued behind other requests under load (docs/SPAMTEST.md).
+ * Every order match, once per block, from the local order_matches (fetching them from core
+ * on every block and in every worker queued behind other requests under load,
+ * docs/SPAMTEST.md).
  */
 async function allMatches(ctx: ApiContext): Promise<Match[]> {
   return ctx.cache.get("all-order-matches", async () => {
     const rows = db(ctx)
       .prepare(
         `SELECT m.forward_asset, m.backward_asset, m.forward_quantity, m.backward_quantity,
-           m.tx_index, m.match_block,
+           MAX(m.tx0_index, m.tx1_index) AS tx_index, m.match_block,
            (m.completed = 1 OR c.id IS NOT NULL) AS completed
          FROM order_matches m LEFT JOIN order_match_completions c ON c.id = m.id
          ORDER BY m.event_index DESC`, // newest first like core (ties of the pair ranking)

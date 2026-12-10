@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseBlock, reversed, sha256d } from "../src/addrindex/block.ts";
-import { AddrReader, openAddrDb } from "../src/addrindex/db.ts";
+import { ADDR_APPLICATION_ID, AddrReader, openAddrDb } from "../src/addrindex/db.ts";
 import { type AddrIndexConfig, AddrIndexError, AddrIndexer } from "../src/addrindex/indexer.ts";
 import type { JsonRpcClient } from "../src/api/upstreams.ts";
 import { addressToScript, hash160, p2pkhScript, segwitDecode } from "../src/shared/address.ts";
@@ -381,7 +381,19 @@ describe("AddrIndexer", () => {
   });
 });
 
-it("schema 1 is upgraded and utxo lookups need no sort", async () => {
+it("utxo lookups need no sort", () => {
+  const db = openAddrDb(":memory:");
+  const plan = db
+    .prepare(
+      "EXPLAIN QUERY PLAN SELECT txid, vout, value, height FROM utxo WHERE script_key = ? ORDER BY height, txid, vout",
+    )
+    .all(Buffer.alloc(16)) as { detail: string }[];
+  const text = plan.map((p) => p.detail).join(" | ");
+  assert.match(text, /utxo_script_height/);
+  assert.doesNotMatch(text, /TEMP B-TREE/);
+});
+
+it("a database from a development version is refused (readers too)", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -389,24 +401,17 @@ it("schema 1 is upgraded and utxo lookups need no sort", async () => {
   const dir = mkdtempSync(join(tmpdir(), "mb-addr-"));
   try {
     const file = join(dir, "addrindex.db");
-    openAddrDb(file).close();
+    const fresh = openAddrDb(file);
+    assert.equal(Number(fresh.pragma("application_id", { simple: true })), ADDR_APPLICATION_ID);
+    fresh.close();
+    assert.doesNotThrow(() => openAddrDb(file, { readonly: true }).close());
     const old = new Database(file);
-    old.exec(
-      "DROP INDEX utxo_script_height; CREATE INDEX utxo_script_key ON utxo (script_key); DROP TABLE mempool_tx; DROP TABLE mempool_out; DROP TABLE mempool_spent; PRAGMA user_version = 1;",
-    );
+    old.pragma("application_id = 0");
+    old.pragma("user_version = 3");
     old.close();
-    const db = openAddrDb(file);
-    assert.equal(Number(db.pragma("user_version", { simple: true })), 3);
-    assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'mempool_spent'").get());
-    const plan = db
-      .prepare(
-        "EXPLAIN QUERY PLAN SELECT txid, vout, value, height FROM utxo WHERE script_key = ? ORDER BY height, txid, vout",
-      )
-      .all(Buffer.alloc(16)) as { detail: string }[];
-    const text = plan.map((p) => p.detail).join(" | ");
-    assert.match(text, /utxo_script_height/);
-    assert.doesNotMatch(text, /TEMP B-TREE/);
-    db.close();
+    const dev = /development version of monapablock \(schema 3\); delete it/;
+    assert.throws(() => openAddrDb(file), dev);
+    assert.throws(() => openAddrDb(file, { readonly: true }), dev);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

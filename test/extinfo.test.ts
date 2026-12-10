@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
-import Database from "better-sqlite3";
 import type { CoreBlock, CoreEvent } from "../src/core-client/client.ts";
 import { applyBlock, seedNativeAssets } from "../src/indexer/apply.ts";
-import { type Db, loadMigrations, migrate, openDb } from "../src/indexer/db.ts";
+import { type Db, openDb } from "../src/indexer/db.ts";
 import {
   fetchExtInfo,
   guardedGet,
@@ -134,31 +133,6 @@ describe("extended asset info: indexing", () => {
       info_data: {},
       errors: [],
     });
-  });
-
-  it("schema 6 builds the same rows from asset_history", () => {
-    const db = openDb(":memory:");
-    seedNativeAssets(db);
-    chain(db);
-    const old = new Database(":memory:");
-    migrate(
-      old,
-      loadMigrations().filter((m) => m.version <= 5),
-    );
-    for (const row of db.prepare("SELECT * FROM asset_history").all() as Record<
-      string,
-      unknown
-    >[]) {
-      const cols = Object.keys(row);
-      old
-        .prepare(
-          `INSERT INTO asset_history (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")})`,
-        )
-        .run(...Object.values(row));
-    }
-    migrate(old);
-    const q = "SELECT * FROM asset_descriptions ORDER BY event_index";
-    assert.deepEqual(old.prepare(q).all(), db.prepare(q).all());
   });
 });
 

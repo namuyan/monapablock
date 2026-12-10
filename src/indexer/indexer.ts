@@ -6,15 +6,7 @@ import { DEFAULT_QUOTE_ASSETS, XCP } from "../shared/constants.ts";
 import type { Logger } from "../shared/log.ts";
 import { fetchXcpSupply } from "../shared/market.ts";
 import { applyBlock, seedNativeAssets } from "./apply.ts";
-import {
-  type Db,
-  getMeta,
-  getStoredBlock,
-  lastBlock,
-  reindexRequired,
-  rollbackTo,
-  setMeta,
-} from "./db.ts";
+import { type Db, getMeta, getStoredBlock, lastBlock, rollbackTo, setMeta } from "./db.ts";
 import { fetchExtInfo } from "./extinfo-fetch.ts";
 import { PIN_INTERVAL_MS, pinIpfs } from "./ipfs-pin.ts";
 import { compileMarketCaps } from "./marketcap.ts";
@@ -101,24 +93,8 @@ export class Indexer {
     } else if (stored !== this.cfg.network) {
       throw new IndexerError(`database is for ${stored}, not ${this.cfg.network}`);
     }
-    const reason = reindexRequired(this.db);
-    if (reason !== null) {
-      if (lastBlock(this.db) !== null) {
-        throw new IndexerError(
-          `${reason}: run \`monapablock reindex\` (all blocks) once, then \`monapablock index\``,
-        );
-      }
-      this.db.prepare("DELETE FROM meta WHERE key = 'reindex_required'").run();
-    }
     this.coreHeight = info.counterparty_height;
     await this.verifyTipEvents();
-    const tradesFrom = Number(getMeta(this.db, "trades_from") ?? 0);
-    if (tradesFrom > this.cfg.startBlock) {
-      this.log.warn(
-        { tradesFrom },
-        `DEX trades are indexed only from block ${tradesFrom} (added by a schema upgrade); run \`reindex\` and \`index\` to rebuild them`,
-      );
-    }
   }
 
   /**

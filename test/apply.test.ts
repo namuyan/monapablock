@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import Database from "better-sqlite3";
 import type { CoreBlock, CoreEvent } from "../src/core-client/client.ts";
 import { applyBlock, seedNativeAssets } from "../src/indexer/apply.ts";
-import { type Db, openDb, rollbackTo } from "../src/indexer/db.ts";
+import { APPLICATION_ID, type Db, migrate, openDb, rollbackTo } from "../src/indexer/db.ts";
 
 function block(h: number): CoreBlock {
   return {
@@ -200,8 +201,18 @@ test("trade book: completed matches without MONA, MONA matches on completion", (
 
   rollbackTo(db, 11);
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM trades").get() as { n: number }).n, 1);
-  assert.equal(
-    (db.prepare("SELECT COUNT(*) AS n FROM mona_order_matches").get() as { n: number }).n,
-    1,
+  // the pending MONA match stays in order_matches; its completion was rolled back
+  assert.deepEqual(
+    db.prepare("SELECT id, completed FROM order_matches WHERE forward_asset = 'MONA'").all(),
+    [{ id, completed: 0 }],
   );
+  assert.equal(db.prepare("SELECT 1 FROM order_match_completions").get(), undefined);
+});
+
+test("schema line: a new database is marked, one from a development version is refused", () => {
+  const db = fresh();
+  assert.equal(Number(db.pragma("application_id", { simple: true })), APPLICATION_ID);
+  const dev = new Database(":memory:");
+  dev.pragma("user_version = 11"); // before the schema was consolidated (application_id 0)
+  assert.throws(() => migrate(dev), /development version of monapablock \(schema 11\); delete it/);
 });

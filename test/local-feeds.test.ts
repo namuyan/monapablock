@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { CoreClient } from "../src/core-client/client.ts";
 import { RECENT_MESSAGES_KEEP } from "../src/indexer/apply.ts";
-import { type Db, getMeta, openDb, rollbackTo, setMeta } from "../src/indexer/db.ts";
+import { type Db, openDb, rollbackTo } from "../src/indexer/db.ts";
 import { Indexer } from "../src/indexer/indexer.ts";
 import { createLogger } from "../src/shared/log.ts";
 import { coreRoot, on, rpc, TIP, testApi } from "./helpers/api.ts";
@@ -107,41 +107,6 @@ describe("indexing recent messages and order matches", () => {
       b: number;
     };
     assert.deepEqual(r, { n: RECENT_MESSAGES_KEEP, b: 102 });
-  });
-
-  it("an existing database needs one full reindex (reindex_required)", async () => {
-    core.build(101, 103, "a", { 102: [credit("A", 5), orderMatch(1, 102, "completed")] });
-    const url = await core.start();
-    const ix = new Indexer(db, new CoreClient(url), log, cfg);
-    await ix.init();
-    await drain(ix);
-    const indexed = tables(db);
-    // what migration 0011 leaves in a database that already had blocks
-    db.exec(
-      "DELETE FROM recent_messages; DELETE FROM order_matches; DELETE FROM order_match_completions;",
-    );
-    setMeta(db, "reindex_required", "schema 11 indexes recent messages and every order match");
-    await assert.rejects(
-      new Indexer(db, new CoreClient(url), log, cfg).init(),
-      /schema 11 .*run `monapablock reindex` \(all blocks\)/,
-    );
-    // a partial rollback is not enough; the full one (as `reindex`) clears it
-    rollbackTo(db, 102);
-    assert.notEqual(getMeta(db, "reindex_required"), null);
-    rollbackTo(db, cfg.startBlock - 1);
-    assert.equal(getMeta(db, "reindex_required"), null);
-    const again = new Indexer(db, new CoreClient(url), log, cfg);
-    await again.init();
-    await drain(again);
-    assert.deepEqual(tables(db), indexed);
-  });
-
-  it("a new database is not asked to reindex", async () => {
-    setMeta(db, "reindex_required", "x");
-    core.build(101, 101);
-    const ix = new Indexer(db, new CoreClient(await core.start()), log, cfg);
-    await ix.init();
-    assert.equal(getMeta(db, "reindex_required"), null);
   });
 });
 
@@ -270,15 +235,5 @@ describe("get_raw_transactions limits (26-3)", () => {
       api.seen.some((s) => s.includes("/v2/addresses/events") && s.includes("cursor=900")),
       api.seen.join("\n"),
     );
-  });
-});
-
-describe("serve before the reindex", () => {
-  it("answers 503 with the reason instead of incomplete data", async () => {
-    const api = testApi([coreRoot()]);
-    setMeta(api.ctx.db as Db, "reindex_required", "schema 11 indexes recent messages");
-    const r = await rpc(api, "get_markets_list", {});
-    assert.equal(r.status, 503);
-    assert.match(String(r.body.data), /schema 11 .*monapablock reindex/);
   });
 });

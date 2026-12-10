@@ -14,7 +14,6 @@ export const ROLLBACK_TABLES = [
   "balance_changes",
   "tx_stats",
   "trades",
-  "mona_order_matches",
   "marketcap_history",
   "asset_owners",
   "asset_descriptions",
@@ -43,6 +42,9 @@ export function loadMigrations(dir: URL = MIGRATIONS_DIR): Migration[] {
 
 export const SCHEMA_VERSION = loadMigrations().at(-1)?.version ?? 0;
 
+/** PRAGMA application_id set by 0001 ('MPKB'); 0 with a user_version is a development database. */
+export const APPLICATION_ID = 0x4d504b42;
+
 export interface OpenOptions {
   readonly?: boolean;
 }
@@ -60,17 +62,35 @@ export function openDb(file: string, options: OpenOptions = {}): Db {
   }
   db.pragma("foreign_keys = ON");
   db.pragma("busy_timeout = 5000");
-  if (!options.readonly) migrate(db);
-  else {
-    const v = userVersion(db);
-    if (v !== SCHEMA_VERSION) {
-      db.close();
-      throw new Error(
-        `database schema ${v} does not match ${SCHEMA_VERSION}; run the indexer first`,
-      );
+  try {
+    if (!options.readonly) migrate(db);
+    else {
+      checkLine(db);
+      const v = userVersion(db);
+      if (v !== SCHEMA_VERSION) {
+        throw new Error(
+          `database schema ${v} does not match ${SCHEMA_VERSION}; run the indexer first`,
+        );
+      }
     }
+  } catch (e) {
+    db.close();
+    throw e;
   }
   return db;
+}
+
+/**
+ * Refuse a database from the development versions before the schema was consolidated (its
+ * application_id is 0): it is rebuilt from the start block, not upgraded.
+ */
+function checkLine(db: Db): void {
+  const v = userVersion(db);
+  if (v > 0 && Number(db.pragma("application_id", { simple: true })) !== APPLICATION_ID) {
+    throw new Error(
+      `monapablock.db is from a development version of monapablock (schema ${v}); delete it and run \`monapablock index\` to index again from the start block`,
+    );
+  }
 }
 
 export function userVersion(db: Db): number {
@@ -78,6 +98,7 @@ export function userVersion(db: Db): number {
 }
 
 export function migrate(db: Db, migrations: Migration[] = loadMigrations()): number {
+  checkLine(db);
   const current = userVersion(db);
   const latest = migrations.at(-1)?.version ?? 0;
   if (current > latest) {
@@ -139,22 +160,10 @@ export function rollbackTo(db: Db, height: number): number {
     for (const table of ROLLBACK_TABLES) {
       deleted += db.prepare(`DELETE FROM ${table} WHERE block_index > ?`).run(height).changes;
     }
-    // blocks above `height` are indexed again with their trades
-    const from = getMeta(db, "trades_from");
-    if (from !== null && Number(from) > height + 1) setMeta(db, "trades_from", String(height + 1));
+    // the market caps of blocks above `height` are compiled again
     const compiled = getMeta(db, "marketcap_last_block");
     if (compiled !== null && Number(compiled) > height)
       setMeta(db, "marketcap_last_block", String(height));
-    // a full reindex (no block left) is what a schema upgrade asked for
-    if (lastBlock(db) === null) db.prepare("DELETE FROM meta WHERE key = 'reindex_required'").run();
   })();
   return deleted;
-}
-
-/**
- * Why the indexed data must be rebuilt from the start block (set by a migration that adds
- * data `index` writes while indexing; cleared by a full `reindex`), or null.
- */
-export function reindexRequired(db: Db): string | null {
-  return getMeta(db, "reindex_required");
 }

@@ -2,7 +2,6 @@ import { BTC, XCP } from "../../shared/constants.ts";
 import { extInfoDoc } from "../../shared/extinfo.ts";
 import type { Json } from "../../shared/json.ts";
 import { btcSupply } from "../../shared/market.ts";
-import { cbNormalize } from "../../shared/pydecimal.ts";
 import {
   nativeTracked,
   type TrackedVersion,
@@ -76,7 +75,7 @@ function getBalanceHistory(ctx: ApiContext, p: Record<string, Json>) {
         !normalize
           ? intOut(r.new_balance)
           : divisible
-            ? (r.new_balance_normalized ?? Number(cbNormalize(r.new_balance, true)))
+            ? r.new_balance_normalized
             : intOut(r.new_balance),
       ]),
     };
@@ -181,7 +180,7 @@ async function getAssetsInfo(ctx: ApiContext, p: Record<string, Json>) {
 }
 
 function getAssetsNamesAndLongnames(ctx: ApiContext) {
-  // assets.asset_longname is null for non-fungible assets (schema 5), like tracked_assets
+  // assets.asset_longname is null for non-fungible assets, like tracked_assets
   return db(ctx)
     .prepare(
       `SELECT asset, asset_longname FROM assets

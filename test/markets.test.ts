@@ -120,7 +120,7 @@ describe("market summaries", () => {
 
   it("get_markets_list ranks pairs by quote volume with price movement", async () => {
     const { api, db } = setup();
-    // order matches as the indexer books them (schema 11), not from core
+    // order matches as the indexer books them (the market list does not ask core)
     const s = indexStatements(db);
     let ei = 100;
     const match = (tx: number, block: number, f: string, fq: number, b: string, bq: number) =>
