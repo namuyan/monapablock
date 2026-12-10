@@ -31,12 +31,17 @@ export interface AddressUtxo extends AddrUtxo {
   confirmations: number;
 }
 
-/** Confirmed UTXOs of `address`, oldest first. */
-export function addressUtxos(ctx: ApiContext, address: string): AddressUtxo[] {
+/**
+ * UTXOs of `address`, oldest first: confirmed ones, or with `mempool` (Esplora) also those
+ * of mempool transactions (confirmations 0) and without those a mempool transaction spends.
+ */
+export function addressUtxos(ctx: ApiContext, address: string, mempool = false): AddressUtxo[] {
   const reader = requireAddr(ctx);
   const script = scriptOf(ctx, address);
   const tip = reader.tip()?.height ?? 0;
-  return reader.utxos(script).map((u) => ({ ...u, confirmations: tip - u.height + 1 }));
+  return reader
+    .utxos(script, mempool)
+    .map((u) => ({ ...u, confirmations: u.height === null ? 0 : tip - u.height + 1 }));
 }
 
 /** Newest confirmed transactions of `address` (at most MB_ADDR_HISTORY), newest first. */

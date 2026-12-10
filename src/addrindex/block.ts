@@ -138,6 +138,11 @@ function readTx(r: Reader): Tx {
   return { txid: reversed(sha256d(stripped)), ins, outs };
 }
 
+/** One serialized transaction (getrawtransaction verbosity 0). */
+export function parseTx(raw: Buffer): Tx {
+  return readTx(new Reader(raw));
+}
+
 export function parseBlock(raw: Buffer): Block {
   const r = new Reader(raw);
   r.u32(); // version

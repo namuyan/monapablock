@@ -233,8 +233,11 @@ async function esploraHandler(
   }
   try {
     // the serialized body is cached until the next block (re-serializing dominated cache hits)
-    const addrTip = ctx.addr.get()?.tip()?.height ?? null;
-    const body = await ctx.cache.get(`esplora:${addrTip}:${url}`, async () =>
+    // and until the mempool mirror changes (/utxo includes the mempool)
+    const reader = ctx.addr.get();
+    const addrTip = reader?.tip()?.height ?? null;
+    const seq = reader?.mempoolSeq() ?? "0";
+    const body = await ctx.cache.get(`esplora:${addrTip}:${seq}:${url}`, async () =>
       stringifyJson(await work()),
     );
     return reply.code(200).type("application/json").send(body);

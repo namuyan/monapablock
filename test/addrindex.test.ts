@@ -90,6 +90,9 @@ function block(prev: string, time: number, txs: Buffer[]): Buffer {
 class FakeChain {
   main: { hash: string; raw: Buffer }[] = [];
   all = new Map<string, Buffer>();
+  /** txid -> raw transaction; `lost` are listed by getrawmempool but cannot be fetched. */
+  mempool = new Map<string, Buffer>();
+  lost = new Set<string>();
 
   add(txs: Buffer[], tag = "") {
     const height = this.main.length;
@@ -113,6 +116,13 @@ class FakeChain {
         return this.main.length - 1;
       case "getblockhash":
         return this.main[params[0] as number]?.hash;
+      case "getrawmempool":
+        return [...this.mempool.keys(), ...this.lost];
+      case "getrawtransaction": {
+        const raw = this.mempool.get(params[0] as string);
+        if (raw === undefined) throw new Error("No such mempool or blockchain transaction");
+        return raw.toString("hex");
+      }
       case "getblock":
       case "getblockheader": {
         const raw = this.all.get(params[0] as string);
@@ -289,6 +299,72 @@ describe("AddrIndexer", () => {
     await assert.rejects(ix.init(), AddrIndexError);
   });
 
+  it("mirrors the mempool for Esplora /utxo (allow_unconfirmed_inputs)", async () => {
+    const { chain, db, ix, reader } = setup({ addrMempool: true });
+    const { spend, spendB } = buildChain(chain);
+    await ix.init();
+    await sync(ix);
+    const seq0 = reader.mempoolSeq();
+    const confirmedA = reader.utxos(SCRIPT_A).map((u) => `${u.txid}:${u.vout}`);
+    assert.deepEqual(confirmedA, [`${spend.txid}:0`, `${spendB.txid}:0`]);
+
+    // A sends spend:0 to B with change to A; a child then spends that change
+    const tx1 = tx(
+      [{ txid: spend.txid, vout: 0, scriptSig: Buffer.from([0x51]) }],
+      [
+        [60_000_000n, SCRIPT_B],
+        [39_990_000n, SCRIPT_A],
+        [0n, OP_RETURN],
+      ],
+    );
+    const tx2 = tx(
+      [{ txid: tx1.txid, vout: 1, scriptSig: Buffer.from([0x51]) }],
+      [[39_980_000n, SCRIPT_A]],
+    );
+    // the child first: a pass takes outputs before inputs
+    chain.mempool.set(tx2.txid, tx2.raw);
+    chain.mempool.set(tx1.txid, tx1.raw);
+    chain.lost.add("ee".repeat(32)); // listed, then gone before it is fetched
+    assert.deepEqual(await ix.syncMempool(), { added: 2, dropped: 0 });
+    assert.notEqual(reader.mempoolSeq(), seq0);
+    const withMempool = (script: Buffer) =>
+      reader.utxos(script, true).map((u) => `${u.txid}:${u.vout}:${u.height}`);
+    // spend:0 is spent, tx1's change is spent by tx2: only tx2's output is new
+    assert.deepEqual(withMempool(SCRIPT_A), [`${spendB.txid}:0:2`, `${tx2.txid}:0:null`]);
+    assert.ok(withMempool(SCRIPT_B).includes(`${tx1.txid}:0:null`));
+    // without the mempool nothing changes (get_chain_address_info)
+    assert.deepEqual(
+      reader.utxos(SCRIPT_A).map((u) => `${u.txid}:${u.vout}`),
+      confirmedA,
+    );
+    assert.deepEqual(await ix.syncMempool(), { added: 0, dropped: 0 });
+
+    // tx1 is mined: its rows leave the mirror with the block, tx2 stays
+    chain.mempool.delete(tx1.txid);
+    chain.lost.clear();
+    chain.add([coinbase(3, []).raw, tx1.raw]);
+    await sync(ix);
+    assert.deepEqual(withMempool(SCRIPT_A), [`${spendB.txid}:0:2`, `${tx2.txid}:0:null`]);
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM mempool_tx").get() as { n: number }).n, 1);
+    // tx2 is evicted: tx1's change (now confirmed) is unspent again
+    chain.mempool.delete(tx2.txid);
+    assert.deepEqual(await ix.syncMempool(), { added: 0, dropped: 1 });
+    assert.deepEqual(withMempool(SCRIPT_A), [`${spendB.txid}:0:2`, `${tx1.txid}:1:3`]);
+  });
+
+  it("starts with an empty mempool mirror", async () => {
+    const { chain, db, ix } = setup({ addrMempool: true });
+    buildChain(chain);
+    await ix.init();
+    await sync(ix);
+    const t = tx([{ txid: "ab".repeat(32), vout: 0 }], [[1n, SCRIPT_B]]);
+    chain.mempool.set(t.txid, t.raw);
+    await ix.syncMempool();
+    const again = new AddrIndexer(db, chain.rpc(), createLogger("silent", "t"), CFG);
+    await again.init();
+    assert.equal((db.prepare("SELECT COUNT(*) AS n FROM mempool_out").get() as { n: number }).n, 0);
+  });
+
   it("stops with a clear error when Monacoin Core's chain was replaced (25-2)", async () => {
     const { chain, db, ix } = setup();
     buildChain(chain);
@@ -316,11 +392,12 @@ it("schema 1 is upgraded and utxo lookups need no sort", async () => {
     openAddrDb(file).close();
     const old = new Database(file);
     old.exec(
-      "DROP INDEX utxo_script_height; CREATE INDEX utxo_script_key ON utxo (script_key); PRAGMA user_version = 1;",
+      "DROP INDEX utxo_script_height; CREATE INDEX utxo_script_key ON utxo (script_key); DROP TABLE mempool_tx; DROP TABLE mempool_out; DROP TABLE mempool_spent; PRAGMA user_version = 1;",
     );
     old.close();
     const db = openAddrDb(file);
-    assert.equal(Number(db.pragma("user_version", { simple: true })), 2);
+    assert.equal(Number(db.pragma("user_version", { simple: true })), 3);
+    assert.ok(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'mempool_spent'").get());
     const plan = db
       .prepare(
         "EXPLAIN QUERY PLAN SELECT txid, vout, value, height FROM utxo WHERE script_key = ? ORDER BY height, txid, vout",

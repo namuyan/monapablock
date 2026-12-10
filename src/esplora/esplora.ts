@@ -13,9 +13,9 @@ import { esploraScriptType, scriptToAsm } from "./script.ts";
 /**
  * Esplora-compatible address endpoints backed by the address index (`addrindex`) and
  * Monacoin Core, for counterparty-core's --electrs-url (lib/backend/electrs.py) and
- * API clients. Only what core and common wallets use is provided. Unconfirmed
- * transactions are not indexed, and only the newest MB_ADDR_HISTORY transactions
- * of an address are listed.
+ * API clients. Only what core and common wallets use is provided. /utxo follows the
+ * mempool (MB_ADDR_MEMPOOL); /txs lists confirmed transactions only, at most the newest
+ * MB_ADDR_HISTORY of an address.
  */
 
 export const TXS_PAGE = 25;
@@ -42,9 +42,17 @@ function statusOf(
   return s;
 }
 
+/**
+ * GET /address/:a/utxo: confirmed outputs not spent in the mempool, then outputs of mempool
+ * transactions (status.confirmed false, used by core's compose with allow_unconfirmed_inputs).
+ */
 export async function esploraUtxos(ctx: ApiContext, address: string) {
   const out = [];
-  for (const u of addressUtxos(ctx, address)) {
+  for (const u of addressUtxos(ctx, address, ctx.config.addrMempool)) {
+    if (u.height === null) {
+      out.push({ txid: u.txid, vout: u.vout, status: statusOf(false), value: u.value });
+      continue;
+    }
     const ref = await blockRef(ctx, u.height);
     out.push({
       txid: u.txid,

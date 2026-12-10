@@ -94,6 +94,11 @@ export interface Config {
   addrBatch: number;
   /** SQLite page cache of the `addrindex` writer, in MB. */
   addrCacheMb: number;
+  /**
+   * `addrindex` mirrors Monacoin Core's mempool at the tip and Esplora /utxo includes it
+   * (core's compose with allow_unconfirmed_inputs). false: confirmed outputs only.
+   */
+  addrMempool: boolean;
   /** IPFS (kubo) HTTP API (MB_IPFS_API_URL, default http://127.0.0.1:5001); null when MB_IPFS is off. */
   ipfsApiUrl: string | null;
   /** `index` fetches extended asset info (.json descriptions) once an hour. */
@@ -266,6 +271,7 @@ export function loadConfig(env: Env = process.env): Config {
     addrHistory: Math.max(1, int(env, "MB_ADDR_HISTORY", 50)),
     addrBatch: Math.max(1, int(env, "MB_ADDR_BATCH", 50)),
     addrCacheMb: Math.max(2, int(env, "MB_ADDR_CACHE_MB", 128)),
+    addrMempool: bool(env, "MB_ADDR_MEMPOOL", true),
     backendRpcUrl: optStr(env, "MB_BACKEND_RPC_URL"),
     ipfsApiUrl: ipfs ? (optStr(env, "MB_IPFS_API_URL") ?? "http://127.0.0.1:5001") : null,
     extInfoFetch: bool(env, "MB_EXTINFO_FETCH", true),

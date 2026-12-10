@@ -4,15 +4,26 @@ import type { JsonRpcClient } from "../api/upstreams.ts";
 import { hash160, p2pkhScript, p2wpkhScript } from "../shared/address.ts";
 import type { Config } from "../shared/config.ts";
 import type { Logger } from "../shared/log.ts";
-import { type Block, isPubkey, p2pkPubkey, parseBlock, scriptPushes } from "./block.ts";
+import {
+  type Block,
+  isPubkey,
+  p2pkPubkey,
+  parseBlock,
+  parseTx,
+  scriptPushes,
+  type Tx,
+} from "./block.ts";
 import { type AddrDb, scriptKey } from "./db.ts";
 
 export type AddrIndexConfig = Pick<
   Config,
   "network" | "pollIntervalMs" | "addrUndoBlocks" | "addrHistory" | "addrBatch"
->;
+> &
+  Partial<Pick<Config, "addrMempool">>;
 
-/** A condition that needs the operator (wrong network, reorganization deeper than the undo window). */
+/** Mempool transactions fetched per pass (a flood is taken in over several passes). */
+const MEMPOOL_FETCH = 1000;
+
 function isBlockNotFound(e: unknown): boolean {
   return e instanceof Error && /block not found/i.test(e.message);
 }
@@ -23,6 +34,7 @@ function chainReplaced(height: number, hash: string): AddrIndexError {
   );
 }
 
+/** A condition that needs the operator (wrong network, reorganization deeper than the undo window). */
 export class AddrIndexError extends Error {
   constructor(message: string) {
     super(message);
@@ -58,6 +70,8 @@ export class AddrIndexer {
   private readonly stmt;
   /** Monacoin Core's height at the last step (for the progress log). */
   private chainHeight: number | null = null;
+  /** Transactions in the mempool mirror (blocks skip its cleanup while 0). */
+  private mempoolTxs = 0;
 
   constructor(db: AddrDb, rpc: JsonRpcClient, log: Logger, cfg: AddrIndexConfig) {
     this.db = db;
@@ -97,6 +111,18 @@ export class AddrIndexer {
       pruneUndo: db.prepare("DELETE FROM undo WHERE height <= ?"),
       pruneBlocks: db.prepare("DELETE FROM blocks WHERE height <= ?"),
       getMeta: db.prepare("SELECT value FROM meta WHERE key = ?"),
+      mempoolTxids: db.prepare("SELECT txid FROM mempool_tx"),
+      addMempoolTx: db.prepare("INSERT OR IGNORE INTO mempool_tx (txid, seen) VALUES (?, ?)"),
+      addMempoolOut: db.prepare(
+        "INSERT OR REPLACE INTO mempool_out (txid, vout, script_key, value) VALUES (?, ?, ?, ?)",
+      ),
+      mempoolOutKey: db.prepare("SELECT script_key FROM mempool_out WHERE txid = ? AND vout = ?"),
+      addMempoolSpent: db.prepare(
+        "INSERT OR IGNORE INTO mempool_spent (txid, vout, script_key, spender) VALUES (?, ?, ?, ?)",
+      ),
+      delMempoolTx: db.prepare("DELETE FROM mempool_tx WHERE txid = ?"),
+      delMempoolOuts: db.prepare("DELETE FROM mempool_out WHERE txid = ?"),
+      delMempoolSpent: db.prepare("DELETE FROM mempool_spent WHERE spender = ?"),
       setMeta: db.prepare(
         "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
       ),
@@ -141,6 +167,12 @@ export class AddrIndexer {
     else if (stored !== this.cfg.network) {
       throw new AddrIndexError(`addrindex.db is for ${stored}, not ${this.cfg.network}`);
     }
+    // the mirror is rebuilt once at the tip (it may be stale after a stop)
+    this.db.transaction(() => {
+      this.db.exec("DELETE FROM mempool_tx; DELETE FROM mempool_out; DELETE FROM mempool_spent;");
+      this.bumpMempoolSeq();
+    })();
+    this.mempoolTxs = 0;
     // the stored tip must be known to Monacoin Core (a regtest genesis is the same every time,
     // so comparing genesis is not enough)
     const tip = this.tip();
@@ -205,6 +237,7 @@ export class AddrIndexer {
   ): void {
     const s = this.stmt;
     for (const tx of block.txs) {
+      if (this.mempoolTxs > 0) this.dropMempoolTx(tx.txid);
       const keys = new Map<string, Buffer>();
       for (const input of tx.ins) {
         if (input.coinbase) continue;
@@ -274,6 +307,83 @@ export class AddrIndexer {
     }
   }
 
+  private bumpMempoolSeq(): void {
+    const v = Number(
+      (this.stmt.getMeta.get("mempool_seq") as { value: string } | undefined)?.value ?? 0,
+    );
+    this.stmt.setMeta.run("mempool_seq", String(v + 1));
+  }
+
+  private dropMempoolTx(txid: Buffer): void {
+    if (this.stmt.delMempoolTx.run(txid).changes > 0) this.mempoolTxs--;
+    this.stmt.delMempoolOuts.run(txid);
+    this.stmt.delMempoolSpent.run(txid);
+  }
+
+  /**
+   * Mirror Monacoin Core's mempool (only at the tip): transactions that left it are dropped,
+   * new ones (at most MEMPOOL_FETCH per pass) are added with their outputs and the outputs
+   * they spend. Returns the number of transactions added and dropped.
+   */
+  async syncMempool(): Promise<{ added: number; dropped: number }> {
+    const now = (await this.rpc.call<string[]>("getrawmempool", [])) ?? [];
+    const current = new Set(now);
+    const known = new Set(
+      (this.stmt.mempoolTxids.all() as { txid: Buffer }[]).map((r) => r.txid.toString("hex")),
+    );
+    const gone = [...known].filter((t) => !current.has(t));
+    const fresh = now.filter((t) => !known.has(t)).slice(0, MEMPOOL_FETCH);
+    const txs = await this.fetchMempoolTxs(fresh);
+    if (gone.length === 0 && txs.length === 0) return { added: 0, dropped: 0 };
+    const s = this.stmt;
+    const seen = Math.floor(Date.now() / 1000);
+    this.db.transaction(() => {
+      for (const t of gone) this.dropMempoolTx(Buffer.from(t, "hex"));
+      // outputs first: a child may come before its parent in the same pass
+      for (const tx of txs) {
+        if (s.addMempoolTx.run(tx.txid, seen).changes > 0) this.mempoolTxs++;
+        tx.outs.forEach((out, vout) => {
+          if (out.script.length > 0 && out.script[0] === 0x6a) return; // OP_RETURN
+          s.addMempoolOut.run(tx.txid, vout, scriptKey(out.script), out.value);
+        });
+      }
+      for (const tx of txs) {
+        for (const input of tx.ins) {
+          if (input.coinbase) continue;
+          const prev = (s.getUtxo.get(input.prevTxid, input.vout) ??
+            s.mempoolOutKey.get(input.prevTxid, input.vout)) as { script_key: Buffer } | undefined;
+          s.addMempoolSpent.run(input.prevTxid, input.vout, prev?.script_key ?? null, tx.txid);
+        }
+      }
+      this.bumpMempoolSeq();
+    })();
+    return { added: txs.length, dropped: gone.length };
+  }
+
+  /** Raw mempool transactions; one that left the mempool meanwhile is skipped. */
+  private async fetchMempoolTxs(txids: string[]): Promise<Tx[]> {
+    if (txids.length === 0) return [];
+    let raws: (string | null)[];
+    try {
+      raws = await this.rpc.batch<string>(txids.map((t) => ["getrawtransaction", [t, false]]));
+    } catch {
+      // a batch fails as a whole when one transaction is gone: ask one by one
+      raws = await Promise.all(
+        txids.map((t) => this.rpc.call<string>("getrawtransaction", [t, false]).catch(() => null)),
+      );
+    }
+    const out: Tx[] = [];
+    for (const raw of raws) {
+      if (typeof raw !== "string") continue;
+      try {
+        out.push(parseTx(Buffer.from(raw, "hex")));
+      } catch (e) {
+        this.log.warn({ err: (e as Error).message }, "unreadable mempool transaction");
+      }
+    }
+    return out;
+  }
+
   /** Undo the tip block (its outputs removed, the outputs it spent restored). */
   private async rollbackTip(): Promise<void> {
     const tip = this.tip();
@@ -306,6 +416,16 @@ export class AddrIndexer {
       this.stmt.delBlock.run(tip.height);
     })();
     this.log.warn({ height: tip.height, hash: tip.hash }, "rolled back a replaced block");
+  }
+
+  /** syncMempool, logging changes; a failure is only logged (blocks go on). */
+  private async mempoolPass(): Promise<void> {
+    try {
+      const r = await this.syncMempool();
+      if (r.added > 0 || r.dropped > 0) this.log.debug({ ...r, size: this.mempoolTxs }, "mempool");
+    } catch (e) {
+      this.log.warn({ err: (e as Error).message }, "mempool sync failed");
+    }
   }
 
   async run(signal: AbortSignal): Promise<void> {
@@ -356,6 +476,7 @@ export class AddrIndexer {
         }
         if (n === 0 && wasSyncing) this.checkpoint();
         wasSyncing = n > 0;
+        if (n === 0 && this.cfg.addrMempool) await this.mempoolPass();
         if (n === 0) await sleep(this.cfg.pollIntervalMs, undefined, { signal }).catch(() => {});
       } catch (e) {
         if (e instanceof AddrIndexError) throw e;

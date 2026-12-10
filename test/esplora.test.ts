@@ -81,6 +81,41 @@ describe("Esplora adapter", () => {
     assert.equal(u.status.block_hash, "a0".padEnd(64, "0")); // from the address index
   });
 
+  it("/utxo follows the mempool mirror (allow_unconfirmed_inputs)", async () => {
+    const T = (c: string) => c.repeat(64);
+    const run = async (env: Record<string, string>) => {
+      const api = testApi([coreRoot()], env, 2618003);
+      const db = api.addrDb;
+      addUtxo(db, ADDR, { txid: T("1"), vout: 0, value: 1000, height: 2618000 });
+      addUtxo(db, ADDR, { txid: T("2"), vout: 0, value: 2000, height: 2618001 });
+      const get = async () =>
+        (
+          JSON.parse(
+            (await api.app.inject({ method: "GET", url: `/esplora/address/${ADDR}/utxo` })).body,
+          ) as { txid: string; status: { confirmed: boolean } }[]
+        ).map((u) => `${u.txid.slice(0, 1)}:${u.status.confirmed}`);
+      assert.deepEqual(await get(), ["1:true", "2:true"]);
+      // what addrindex writes when a mempool transaction spends T(1):0 and pays ADDR
+      const key = db
+        .prepare("SELECT script_key FROM utxo WHERE txid = ?")
+        .get(Buffer.from(T("1"), "hex")) as { script_key: Buffer };
+      db.prepare("INSERT INTO mempool_out VALUES (?, 0, ?, 900)").run(
+        Buffer.from(T("3"), "hex"),
+        key.script_key,
+      );
+      db.prepare("INSERT INTO mempool_spent VALUES (?, 0, ?, ?)").run(
+        Buffer.from(T("1"), "hex"),
+        key.script_key,
+        Buffer.from(T("3"), "hex"),
+      );
+      db.prepare("INSERT INTO meta VALUES ('mempool_seq', '7')").run();
+      return get();
+    };
+    // the cached answer of the same block is not reused once the mirror changed
+    assert.deepEqual(await run({}), ["2:true", "3:false"]);
+    assert.deepEqual(await run({ MB_ADDR_MEMPOOL: "false" }), ["1:true", "2:true"]);
+  });
+
   it("serves /txs with prevouts and asm that core's pubkey_from_tx can read", async () => {
     const api = testApi([
       coreRoot(),
