@@ -594,15 +594,20 @@ const RAW_CATEGORIES = [
   "order_match_expirations",
 ];
 
-/** Events of the address (newest first) down to `startBlock`. */
+/**
+ * Events of the address (newest first) from `endCursor` (an event_index, inclusive; null:
+ * the newest) down to `startBlock`. More than `max` events is an error: an address with a
+ * very long history took over 60 seconds in v9 and v11 alike (load test 26-3).
+ */
 async function addressEvents(
   ctx: ApiContext,
   address: string,
   startBlock: number,
-  max = 200_000,
+  endCursor: number | null,
+  max: number,
 ): Promise<CoreEventRow[]> {
   const out: CoreEventRow[] = [];
-  let cursor: string | number | undefined;
+  let cursor: string | number | undefined = endCursor ?? undefined;
   for (;;) {
     const body = await ctx.core.getRaw("/v2/addresses/events", {
       addresses: address,
@@ -620,16 +625,36 @@ async function addressEvents(
       next === undefined ||
       page.length === 0 ||
       oldest === undefined ||
-      oldest.block_index < startBlock ||
-      out.length >= max
+      oldest.block_index < startBlock
     ) {
       break;
     }
+    if (out.length >= max) throw tooMany(address, `${max} events`, true);
     const n = typeof next === "bigint" ? next.toString() : (next as string | number);
     if (n === cursor) break;
     cursor = n;
   }
   return out;
+}
+
+function tooMany(address: string, what: string, narrow: boolean): RpcError {
+  return new RpcError(
+    `address ${address} has more than ${what}` +
+      (narrow ? " in this range; narrow it with start_ts and end_ts" : "") +
+      " (monapablock limit MB_RAW_TX_MAX_EVENTS)",
+  );
+}
+
+/** The newest event_index at or below block `end` (the walk's first cursor), or null. */
+function endCursor(ctx: ApiContext, end: number): number | null {
+  const d = db(ctx);
+  const tip = (d.prepare("SELECT MAX(block_index) AS h FROM blocks").get() as { h: number | null })
+    .h;
+  if (tip === null || end >= tip) return null;
+  const r = d
+    .prepare("SELECT MAX(last_event_index) AS e FROM blocks WHERE block_index <= ?")
+    .get(end) as { e: number | null };
+  return r.e;
 }
 
 function blockRange(ctx: ApiContext, p: Record<string, Json>): { start: number; end: number } {
@@ -678,10 +703,12 @@ async function getRawTransactions(ctx: ApiContext, p: Record<string, Json>) {
   const { start, end } = blockRange(ctx, p);
   const inRange = (h: Json | undefined) => num(h) >= start && num(h) <= end;
 
+  const max = ctx.config.rawTxMaxEvents;
   const [events, orderRows] = await Promise.all([
-    addressEvents(ctx, address, start),
-    ctx.core.getAll<Row>(`/v2/addresses/${address}/orders`, { status: "all" }),
+    addressEvents(ctx, address, start, endCursor(ctx, end), max),
+    ctx.core.getAll<Row>(`/v2/addresses/${address}/orders`, { status: "all" }, max + 1),
   ]);
+  if ((orderRows?.length ?? 0) > max) throw tooMany(address, `${max} orders`, false);
   const byCategory = new Map<string, V9Message[]>(RAW_CATEGORIES.map((c) => [c, []]));
   const expiredMatches = new Set<string>();
   for (const e of events.sort((a, b) => a.event_index - b.event_index)) {

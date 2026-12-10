@@ -200,3 +200,66 @@ describe("per-block JSON cache of large answers (26-2)", () => {
     assert.equal(JSON.parse((await call(3, 5000)).body).error.code, -32000);
   });
 });
+
+describe("get_raw_transactions limits (26-3)", () => {
+  const A = "MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi";
+  const credit = (i: number) => ({
+    event_index: i,
+    event: "CREDIT",
+    params: { address: A, asset: "XMP", quantity: 1, calling_function: "send", block_index: TIP },
+    block_index: TIP,
+    tx_hash: null,
+  });
+
+  it("stops with a clear error after MB_RAW_TX_MAX_EVENTS events", async () => {
+    // core keeps answering full pages at the tip: the walk never reaches start_ts
+    const page = Array.from({ length: 1000 }, (_, i) => credit(5000 - i));
+    const api = testApi(
+      [
+        coreRoot(),
+        on("core", "/v2/addresses/events", { result: page, next_cursor: 1 }),
+        on("core", `/v2/addresses/${A}/orders`, { result: [], next_cursor: null }),
+      ],
+      { MB_RAW_TX_MAX_EVENTS: "1000" },
+    );
+    const r = await rpc(api, "get_raw_transactions", { address: A });
+    const err = r.body.error as { data: { message: string } };
+    assert.match(err.data.message, /more than 1000 events in this range; narrow it/);
+    assert.equal(api.seen.filter((s) => s.includes("/v2/addresses/events")).length, 1);
+  });
+
+  it("too many orders is an error too", async () => {
+    const orders = Array.from({ length: 1001 }, (_, i) => ({ tx_hash: `h${i}`, tx_index: i }));
+    const api = testApi(
+      [
+        coreRoot(),
+        on("core", "/v2/addresses/events", { result: [], next_cursor: null }),
+        on("core", `/v2/addresses/${A}/orders`, { result: orders, next_cursor: null }),
+      ],
+      { MB_RAW_TX_MAX_EVENTS: "1000" },
+    );
+    const r = await rpc(api, "get_raw_transactions", { address: A });
+    assert.match(
+      (r.body.error as { data: { message: string } }).data.message,
+      /more than 1000 orders/,
+    );
+  });
+
+  it("an end_ts before the tip starts the walk at that block's last event", async () => {
+    const api = testApi([
+      coreRoot(),
+      on("core", "/v2/addresses/events", { result: [], next_cursor: null }),
+      on("core", `/v2/addresses/${A}/orders`, { result: [], next_cursor: null }),
+    ]);
+    const d = api.ctx.db as Db;
+    // testApi's tip is TIP (time 1796566303); add an older block with events up to 900
+    d.prepare(
+      "INSERT INTO blocks (block_index, block_hash, previous_block_hash, block_time, event_count, first_event_index, last_event_index) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).run(TIP - 10, "aa".padEnd(64, "0"), null, 1796560000, 3, 898, 900);
+    await rpc(api, "get_raw_transactions", { address: A, start_ts: 1, end_ts: 1796560000 });
+    assert.ok(
+      api.seen.some((s) => s.includes("/v2/addresses/events") && s.includes("cursor=900")),
+      api.seen.join("\n"),
+    );
+  });
+});
