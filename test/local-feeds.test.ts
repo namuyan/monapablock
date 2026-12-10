@@ -109,30 +109,39 @@ describe("indexing recent messages and order matches", () => {
     assert.deepEqual(r, { n: RECENT_MESSAGES_KEEP, b: 102 });
   });
 
-  it("fills an existing database once from core's events up to its tip (no reindex)", async () => {
-    core.build(101, 104, "a", {
-      102: [credit("A", 5), orderMatch(1, 102, "completed")],
-      103: [orderMatch(3, 103, "pending", true)],
-      104: [matchUpdate(3, "completed"), credit("B", 1)],
-    });
+  it("an existing database needs one full reindex (reindex_required)", async () => {
+    core.build(101, 103, "a", { 102: [credit("A", 5), orderMatch(1, 102, "completed")] });
     const url = await core.start();
     const ix = new Indexer(db, new CoreClient(url), log, cfg);
     await ix.init();
     await drain(ix);
     const indexed = tables(db);
-    // a database from before schema 11: the tables are empty and the migration asks for a fill
+    // what migration 0011 leaves in a database that already had blocks
     db.exec(
       "DELETE FROM recent_messages; DELETE FROM order_matches; DELETE FROM order_match_completions;",
     );
-    setMeta(db, "backfill_0011", "pending");
-    // core is already ahead: those events are indexed by step(), not by the fill
-    core.build(105, 105, "a", { 105: [orderMatch(5, 105, "completed")] });
-    const again = new Indexer(db, new CoreClient(url, { pageSize: 2 }), log, cfg);
+    setMeta(db, "reindex_required", "schema 11 indexes recent messages and every order match");
+    await assert.rejects(
+      new Indexer(db, new CoreClient(url), log, cfg).init(),
+      /schema 11 .*run `monapablock reindex` \(all blocks\)/,
+    );
+    // a partial rollback is not enough; the full one (as `reindex`) clears it
+    rollbackTo(db, 102);
+    assert.notEqual(getMeta(db, "reindex_required"), null);
+    rollbackTo(db, cfg.startBlock - 1);
+    assert.equal(getMeta(db, "reindex_required"), null);
+    const again = new Indexer(db, new CoreClient(url), log, cfg);
     await again.init();
-    assert.equal(getMeta(db, "backfill_0011"), null);
-    assert.deepEqual(tables(db), indexed);
     await drain(again);
-    assert.equal(tables(db).matches.length, 3);
+    assert.deepEqual(tables(db), indexed);
+  });
+
+  it("a new database is not asked to reindex", async () => {
+    setMeta(db, "reindex_required", "x");
+    core.build(101, 101);
+    const ix = new Indexer(db, new CoreClient(await core.start()), log, cfg);
+    await ix.init();
+    assert.equal(getMeta(db, "reindex_required"), null);
   });
 });
 
@@ -264,26 +273,12 @@ describe("get_raw_transactions limits (26-3)", () => {
   });
 });
 
-describe("while index fills an existing database (backfill_0011)", () => {
-  it("serve keeps asking core", async () => {
-    const api = testApi([
-      coreRoot(),
-      on("core", "/v2/events", { result: [] }),
-      on("core", "/v2/order_matches", { result: [], next_cursor: null }),
-    ]);
-    const d = api.ctx.db as Db;
-    setMeta(d, "backfill_0011", "pending");
-    for (let i = 1; i <= 3; i++)
-      d.prepare("INSERT INTO recent_messages VALUES (?, ?, ?, ?, ?)").run(
-        i,
-        TIP,
-        "CREDIT",
-        null,
-        JSON.stringify({ address: "A", asset: "XMP", quantity: i }),
-      );
-    await rpc(api, "get_last_n_messages", { count: 2 });
-    await rpc(api, "get_markets_list", {});
-    assert.ok(api.seen.some((s) => s.includes("/v2/events")));
-    assert.ok(api.seen.some((s) => s.includes("/v2/order_matches")));
+describe("serve before the reindex", () => {
+  it("answers 503 with the reason instead of incomplete data", async () => {
+    const api = testApi([coreRoot()]);
+    setMeta(api.ctx.db as Db, "reindex_required", "schema 11 indexes recent messages");
+    const r = await rpc(api, "get_markets_list", {});
+    assert.equal(r.status, 503);
+    assert.match(String(r.body.data), /schema 11 .*monapablock reindex/);
   });
 });

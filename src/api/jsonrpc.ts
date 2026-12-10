@@ -1,3 +1,4 @@
+import { reindexRequired } from "../indexer/db.ts";
 import { type Json, parseJson, RawJson, stringifyJson } from "../shared/json.ts";
 import { type ApiContext, isCaughtUp } from "./context.ts";
 
@@ -67,7 +68,19 @@ export const NOT_CAUGHT_UP: RpcResponse = {
 
 /** monapablock.db is missing or has another schema (`index` has not run yet): HTTP 503. */
 export function indexUnavailable(ctx: ApiContext): RpcResponse | null {
-  if (ctx.db !== null) return null;
+  if (ctx.db !== null) {
+    // after a schema upgrade that asks for a reindex, the data would be incomplete
+    const reason = reindexRequired(ctx.db);
+    if (reason === null) return null;
+    return {
+      status: 503,
+      body: {
+        message: "Server error",
+        data: `index is not available: ${reason}; run \`monapablock reindex\``,
+        code: -32000,
+      },
+    };
+  }
   return {
     status: 503,
     body: {

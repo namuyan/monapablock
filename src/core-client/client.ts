@@ -164,31 +164,6 @@ export class CoreClient {
     return rows.slice(0, max);
   }
 
-  /**
-   * Walk /v2/events (newest first) page by page; `onPage` returns false to stop.
-   * Pages are not collected, so a long walk (every order match) stays small in memory.
-   */
-  async eachEventPage(
-    query: Query,
-    onPage: (events: CoreEvent[]) => boolean | undefined,
-  ): Promise<void> {
-    let cursor: string | number | undefined;
-    for (;;) {
-      const body = await this.getRaw("/v2/events", { ...query, limit: this.pageSize, cursor });
-      if (body === null) return;
-      if ("error" in body && body.error !== null && body.error !== undefined) {
-        throw new CoreError(`API error: ${String(body.error)}`, `${this.baseUrl}/v2/events`, 200);
-      }
-      const page = ((body.result ?? []) as Json[]).map(toEvent);
-      if (page.length === 0 || onPage(page) === false) return;
-      const next = body.next_cursor;
-      if (next === null || next === undefined) return;
-      const nextCursor = typeof next === "bigint" ? next.toString() : (next as string | number);
-      if (nextCursor === cursor) return;
-      cursor = nextCursor;
-    }
-  }
-
   async getInfo(): Promise<CoreInfo> {
     const body = await this.getRaw("/v2/");
     if (body === null) throw new CoreError("API v2 root not found", `${this.baseUrl}/v2/`, 404);

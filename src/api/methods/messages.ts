@@ -4,7 +4,7 @@ import { type Json, parseJson } from "../../shared/json.ts";
 import { cbNormalize } from "../../shared/pydecimal.ts";
 import type { ApiContext } from "../context.ts";
 import { type MethodDef, RpcError } from "../jsonrpc.ts";
-import { backfillPending, db, num } from "./dex.ts";
+import { db, num } from "./dex.ts";
 import { asInt, asString, pathSafe } from "./params.ts";
 
 /**
@@ -535,7 +535,7 @@ async function recentEvents(ctx: ApiContext, count: number): Promise<CoreEventRo
     tx_hash: string | null;
     params: string;
   }[];
-  if (rows.length >= count && !backfillPending(ctx)) {
+  if (rows.length >= count) {
     return rows.map((r) => ({
       event_index: r.event_index,
       block_index: r.block_index,

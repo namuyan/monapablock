@@ -16,7 +16,6 @@ import { cbNormalize, D, PyDec } from "../../shared/pydecimal.ts";
 import type { ApiContext } from "../context.ts";
 import { type MethodDef, RpcError } from "../jsonrpc.ts";
 import {
-  backfillPending,
   big,
   blockTimes,
   calculatePrice,
@@ -24,7 +23,6 @@ import {
   getMarketOrders,
   getMarketTrades,
   intOut,
-  matchBlock,
   num,
 } from "./dex.ts";
 import { asInt, asString } from "./params.ts";
@@ -495,7 +493,6 @@ interface Match {
  */
 async function allMatches(ctx: ApiContext): Promise<Match[]> {
   return ctx.cache.get("all-order-matches", async () => {
-    if (backfillPending(ctx)) return matchesFromCore(ctx);
     const rows = db(ctx)
       .prepare(
         `SELECT m.forward_asset, m.backward_asset, m.forward_quantity, m.backward_quantity,
@@ -530,26 +527,6 @@ async function allMatches(ctx: ApiContext): Promise<Match[]> {
       status: r.completed === 1n ? "completed" : "pending",
     }));
   });
-}
-
-/** The order matches from core (before schema 11's fill is done). */
-async function matchesFromCore(ctx: ApiContext): Promise<Match[]> {
-  const rows =
-    (await ctx.core.getAll<Row>("/v2/order_matches", { status: "all" }, 10_000_000)) ?? [];
-  const times = blockTimes(
-    ctx,
-    rows.map((r) => matchBlock(r)),
-  );
-  return rows.map((r) => ({
-    forward_asset: String(r.forward_asset),
-    backward_asset: String(r.backward_asset),
-    forward_quantity: big(r.forward_quantity),
-    backward_quantity: big(r.backward_quantity),
-    tx_index: Math.max(num(r.tx0_index), num(r.tx1_index)),
-    block_index: matchBlock(r),
-    block_time: times.get(matchBlock(r)) ?? null,
-    status: String(r.status),
-  }));
 }
 
 type Supplies = Map<string, [bigint, boolean | number]>;

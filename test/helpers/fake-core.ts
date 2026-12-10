@@ -101,29 +101,6 @@ export class FakeCore {
           result_count: all.length,
         });
       }
-      if (url.pathname === "/v2/events") {
-        const names = url.searchParams.get("event_name")?.split(",") ?? null;
-        const all = [...this.events.values()]
-          .flat()
-          .filter((e) => names === null || names.includes(e.event))
-          .sort((a, b) => b.event_index - a.event_index);
-        const limit = Number(url.searchParams.get("limit") ?? 100);
-        const cursor = url.searchParams.get("cursor");
-        const from = cursor === null ? all : all.filter((e) => e.event_index <= Number(cursor));
-        const page = from.slice(0, limit);
-        const rest = from.slice(limit);
-        return send(200, {
-          result: page.map((e) => ({
-            event_index: e.event_index,
-            event: e.event,
-            params: e.params,
-            tx_hash: e.tx_hash,
-            block_index: e.block_index,
-          })),
-          next_cursor: rest[0]?.event_index ?? null,
-          result_count: all.length,
-        });
-      }
       send(404, { error: "Not found" });
     });
     await new Promise<void>((resolve) => this.server?.listen(0, "127.0.0.1", resolve));

@@ -145,6 +145,16 @@ export function rollbackTo(db: Db, height: number): number {
     const compiled = getMeta(db, "marketcap_last_block");
     if (compiled !== null && Number(compiled) > height)
       setMeta(db, "marketcap_last_block", String(height));
+    // a full reindex (no block left) is what a schema upgrade asked for
+    if (lastBlock(db) === null) db.prepare("DELETE FROM meta WHERE key = 'reindex_required'").run();
   })();
   return deleted;
+}
+
+/**
+ * Why the indexed data must be rebuilt from the start block (set by a migration that adds
+ * data `index` writes while indexing; cleared by a full `reindex`), or null.
+ */
+export function reindexRequired(db: Db): string | null {
+  return getMeta(db, "reindex_required");
 }

@@ -252,7 +252,7 @@ export function applyBlock(db: Db, block: CoreBlock, events: CoreEvent[]): Apply
 }
 
 /** Keep a v9-message event for get_last_n_messages (trimmed after the block). */
-export function bookRecentMessage(s: Statements, e: CoreEvent, height: number): void {
+function bookRecentMessage(s: Statements, e: CoreEvent, height: number): void {
   s.insertRecent.run(e.event_index, height, e.event, e.tx_hash, stringifyJson(e.params));
 }
 
@@ -275,6 +275,7 @@ export function bookOrderMatch(s: Statements, e: CoreEvent, height: number): voi
       e.event_index,
       height,
       Number(p.tx1_block_index ?? height),
+      // biome-ignore lint/complexity/useMathMinMax: Math.max does not take bigint
       tx0 > tx1 ? tx0 : tx1,
       String(p.forward_asset),
       fq,
@@ -288,7 +289,7 @@ export function bookOrderMatch(s: Statements, e: CoreEvent, height: number): voi
   }
 }
 
-/** The prepared statements of `db` (for the backfill in indexer.ts). */
+/** The prepared statements of `db` (tests book order matches with them). */
 export function indexStatements(db: Db): Statements {
   return statements(db);
 }

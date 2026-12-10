@@ -3,8 +3,8 @@
 -- (get_markets_list, get_market_details).
 --
 -- Both tables are append-only and carry block_index, so a rollback deletes rows like the
--- other tables. An existing database is filled once by `index` from core's events up to its
--- tip (meta backfill_0011, no reindex needed); a new one is filled while indexing.
+-- other tables. They are filled while indexing: an existing database needs one full
+-- `monapablock reindex` (meta reindex_required; `index` stops and `serve` answers 503 until).
 
 -- The newest v9 messages as core's events (event, params), at most RECENT_MESSAGES_KEEP rows.
 CREATE TABLE recent_messages (
@@ -38,4 +38,6 @@ CREATE TABLE order_match_completions (
 );
 CREATE INDEX order_match_completions_block_idx ON order_match_completions (block_index);
 
-INSERT INTO meta (key, value) SELECT 'backfill_0011', 'pending' WHERE EXISTS (SELECT 1 FROM blocks);
+INSERT INTO meta (key, value)
+  SELECT 'reindex_required', 'schema 11 indexes recent messages and every order match'
+  WHERE EXISTS (SELECT 1 FROM blocks);
