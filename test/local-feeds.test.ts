@@ -263,3 +263,27 @@ describe("get_raw_transactions limits (26-3)", () => {
     );
   });
 });
+
+describe("while index fills an existing database (backfill_0011)", () => {
+  it("serve keeps asking core", async () => {
+    const api = testApi([
+      coreRoot(),
+      on("core", "/v2/events", { result: [] }),
+      on("core", "/v2/order_matches", { result: [], next_cursor: null }),
+    ]);
+    const d = api.ctx.db as Db;
+    setMeta(d, "backfill_0011", "pending");
+    for (let i = 1; i <= 3; i++)
+      d.prepare("INSERT INTO recent_messages VALUES (?, ?, ?, ?, ?)").run(
+        i,
+        TIP,
+        "CREDIT",
+        null,
+        JSON.stringify({ address: "A", asset: "XMP", quantity: i }),
+      );
+    await rpc(api, "get_last_n_messages", { count: 2 });
+    await rpc(api, "get_markets_list", {});
+    assert.ok(api.seen.some((s) => s.includes("/v2/events")));
+    assert.ok(api.seen.some((s) => s.includes("/v2/order_matches")));
+  });
+});

@@ -1,3 +1,4 @@
+import { getMeta } from "../../indexer/db.ts";
 import { assetsToAssetPair } from "../../shared/assets.ts";
 import { BTC, ORDER_BTC_DUST_LIMIT_CUTOFF, UNIT, XCP } from "../../shared/constants.ts";
 import type { Json } from "../../shared/json.ts";
@@ -53,6 +54,11 @@ export function divisibility(ctx: ApiContext, asset: string): boolean | null {
     | { divisible: number }
     | undefined;
   return row === undefined ? null : row.divisible === 1;
+}
+
+/** `index` has not yet filled the schema 11 tables of an existing database (once, at start). */
+export function backfillPending(ctx: ApiContext): boolean {
+  return getMeta(db(ctx), "backfill_0011") !== null;
 }
 
 export function blockTimes(ctx: ApiContext, heights: Iterable<number>): Map<number, number> {
