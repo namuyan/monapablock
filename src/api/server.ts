@@ -62,7 +62,8 @@ function clientIp(ctx: ApiContext, req: FastifyRequest): string {
 async function statusJson(ctx: ApiContext) {
   const t0 = performance.now();
   const s = await ctx.state.snapshot();
-  const coreOk = s.core !== null;
+  // core answered the last check (a kept older answer does not count here)
+  const coreOk = s.core !== null && s.coreError === null;
   let lastBlock: unknown = "?";
   let lastEvent: unknown = "?";
   if (coreOk) {

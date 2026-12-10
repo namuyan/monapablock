@@ -12,34 +12,62 @@ import { JsonRpcClient, limitedFetch } from "./upstreams.ts";
 export interface StateSnapshot {
   /** Last block indexed by monapablock. */
   tip: StoredBlock | null;
-  /** counterparty-core's /v2/ info, or null when core is unreachable. */
+  /**
+   * counterparty-core's /v2/ info: the last successful answer, kept for `staleMs` while core
+   * fails to answer (it is busy, not gone), or null when there is none.
+   */
   core: CoreInfo | null;
+  /** Error of the last check (null: the last check succeeded). */
   coreError: string | null;
   coreCheckMs: number;
+  /** Age of `core` in milliseconds (null without `core`). */
+  coreAgeMs: number | null;
+}
+
+export interface StateTrackerOptions {
+  /** How often to ask core (default 2 s). */
+  coreTtlMs?: number;
+  /** How often to read the local tip (default 0.5 s). */
+  tipTtlMs?: number;
+  /** How long to keep using core's last answer while checks fail (default 60 s; 0: never). */
+  staleMs?: number;
+  log?: Logger;
 }
 
 /**
  * Per-worker view of the indexer's progress and core's state. core is polled at
  * most every `coreTtlMs`; the local tip at most every `tipTtlMs`.
+ *
+ * A busy core must not make monapablock refuse what it can answer from its own database
+ * (the load test: 525 "not caught up" at 160 req/s while the indexer was at the tip). So
+ * the check uses its own client (not queued behind the requests to core, short timeout),
+ * a failed check keeps the last answer for `staleMs`, and a request that has a usable
+ * answer does not wait for the next check.
  */
 export class StateTracker {
   private readonly db: () => Db | null;
   private readonly core: CoreClient;
   private readonly coreTtlMs: number;
   private readonly tipTtlMs: number;
+  private readonly staleMs: number;
+  private readonly log: Logger | undefined;
   private coreAt = 0;
   private coreInfo: CoreInfo | null = null;
+  private coreOkAt = 0;
   private coreError: string | null = "not checked yet";
   private coreCheckMs = 0;
   private coreInflight: Promise<void> | null = null;
+  private failing = false;
   private tipAt = 0;
   private tip: StoredBlock | null = null;
 
-  constructor(db: () => Db | null, core: CoreClient, coreTtlMs = 2000, tipTtlMs = 500) {
+  constructor(db: () => Db | null, core: CoreClient, options: StateTrackerOptions = {}) {
     this.db = db;
     this.core = core;
-    this.coreTtlMs = coreTtlMs;
-    this.tipTtlMs = tipTtlMs;
+    this.coreTtlMs = options.coreTtlMs ?? 2000;
+    this.tipTtlMs = options.tipTtlMs ?? 500;
+    this.staleMs = options.staleMs ?? 60_000;
+    this.log = options.log;
   }
 
   localTip(): StoredBlock | null {
@@ -56,13 +84,32 @@ export class StateTracker {
     const t0 = performance.now();
     try {
       this.coreInfo = await this.core.getInfo();
+      this.coreOkAt = Date.now();
       this.coreError = null;
+      if (this.failing) this.log?.info("core answers again");
+      this.failing = false;
     } catch (e) {
-      this.coreInfo = null;
       this.coreError = (e as Error).message;
+      this.expire();
+      if (!this.failing) {
+        this.log?.warn(
+          { err: this.coreError, keptMs: this.coreInfo === null ? null : this.staleMs },
+          this.coreInfo === null
+            ? "core check failed"
+            : "core check failed; using its last answer for a while",
+        );
+      }
+      this.failing = true;
     }
     this.coreCheckMs = performance.now() - t0;
     this.coreAt = Date.now();
+  }
+
+  /** Drop core's last answer once it is older than `staleMs`. */
+  private expire(): void {
+    if (this.coreInfo !== null && Date.now() - this.coreOkAt > this.staleMs) {
+      this.coreInfo = null;
+    }
   }
 
   async snapshot(): Promise<StateSnapshot> {
@@ -70,13 +117,16 @@ export class StateTracker {
       this.coreInflight ??= this.refreshCore().finally(() => {
         this.coreInflight = null;
       });
-      await this.coreInflight;
     }
+    this.expire();
+    // wait only when there is nothing usable yet (startup, or core gone for staleMs)
+    if (this.coreInfo === null && this.coreInflight !== null) await this.coreInflight;
     return {
       tip: this.localTip(),
       core: this.coreInfo,
       coreError: this.coreError,
       coreCheckMs: this.coreCheckMs,
+      coreAgeMs: this.coreInfo === null ? null : Date.now() - this.coreOkAt,
     };
   }
 
@@ -136,6 +186,9 @@ export class BlockCache {
     return p;
   }
 }
+
+/** Timeout of the core state check (GET /v2/). */
+const STATE_CHECK_TIMEOUT_MS = 5000;
 
 export interface ApiContext {
   config: Config;
@@ -199,7 +252,15 @@ export function createContext(
     fetch: coreFetch,
   });
   const indexDb = new IndexDbHandle(config.dbPath, options.indexDbRetryMs ?? 10_000, options.db);
-  const state = new StateTracker(() => indexDb.get(), core);
+  // the state check bypasses the semaphore: queued behind a busy core it would time out
+  const stateCore = new CoreClient(config.coreUrl, {
+    timeoutMs: Math.min(config.upstreamTimeoutMs, STATE_CHECK_TIMEOUT_MS),
+    fetch: base,
+  });
+  const state = new StateTracker(() => indexDb.get(), stateCore, {
+    staleMs: config.coreStaleMs,
+    log,
+  });
   // caches follow the indexed tip; without monapablock.db they expire every 10 seconds instead
   const generation = () => state.localTip()?.block_index ?? -Math.floor(Date.now() / 10_000);
   return {
