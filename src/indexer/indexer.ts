@@ -267,7 +267,8 @@ export class Indexer {
       return true;
     }
     throw new IndexerError(
-      `reorganization deeper than MB_MAX_REORG_DEPTH (${this.cfg.maxReorgDepth}) at ${from}; run \`monapablock reindex <height>\``,
+      `reorganization deeper than MB_MAX_REORG_DEPTH (${this.cfg.maxReorgDepth}) at ${from}; run \`monapablock reindex <height>\`` +
+        " (if counterparty-core was rebuilt on another chain, e.g. a regtest reset, run `monapablock reindex`)",
     );
   }
 

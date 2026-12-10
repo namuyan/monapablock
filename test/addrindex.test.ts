@@ -114,7 +114,11 @@ class FakeChain {
       case "getblockhash":
         return this.main[params[0] as number]?.hash;
       case "getblock":
-        return this.all.get(params[0] as string)?.toString("hex");
+      case "getblockheader": {
+        const raw = this.all.get(params[0] as string);
+        if (raw === undefined) throw new Error("Block not found"); // RPC -5
+        return method === "getblock" ? raw.toString("hex") : { hash: params[0] };
+      }
       default:
         throw new Error(method);
     }
@@ -283,6 +287,21 @@ describe("AddrIndexer", () => {
   it("checks the network", async () => {
     const { ix } = setup({ network: "testnet4" });
     await assert.rejects(ix.init(), AddrIndexError);
+  });
+
+  it("stops with a clear error when Monacoin Core's chain was replaced (25-2)", async () => {
+    const { chain, db, ix } = setup();
+    buildChain(chain);
+    await ix.init();
+    await sync(ix);
+    // a regtest reset: the old blocks are gone, a new chain is taller
+    chain.main = [];
+    chain.all.clear();
+    for (let h = 0; h < 6; h++) chain.add([coinbase(h, []).raw], "reset");
+    await assert.rejects(sync(ix), /chain was replaced.*delete addrindex\.db/);
+    // and at the next start, before any step
+    const again = new AddrIndexer(db, chain.rpc(), createLogger("silent", "t"), CFG);
+    await assert.rejects(again.init(), /chain was replaced/);
   });
 });
 

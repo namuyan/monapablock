@@ -13,6 +13,16 @@ export type AddrIndexConfig = Pick<
 >;
 
 /** A condition that needs the operator (wrong network, reorganization deeper than the undo window). */
+function isBlockNotFound(e: unknown): boolean {
+  return e instanceof Error && /block not found/i.test(e.message);
+}
+
+function chainReplaced(height: number, hash: string): AddrIndexError {
+  return new AddrIndexError(
+    `block ${height} ${hash} is not known to Monacoin Core: the chain was replaced (e.g. a regtest reset); delete addrindex.db and run addrindex again`,
+  );
+}
+
 export class AddrIndexError extends Error {
   constructor(message: string) {
     super(message);
@@ -130,6 +140,17 @@ export class AddrIndexer {
     if (stored === undefined) this.stmt.setMeta.run("network", this.cfg.network);
     else if (stored !== this.cfg.network) {
       throw new AddrIndexError(`addrindex.db is for ${stored}, not ${this.cfg.network}`);
+    }
+    // the stored tip must be known to Monacoin Core (a regtest genesis is the same every time,
+    // so comparing genesis is not enough)
+    const tip = this.tip();
+    if (tip) {
+      try {
+        await this.rpc.call("getblockheader", [tip.hash]);
+      } catch (e) {
+        if (isBlockNotFound(e)) throw chainReplaced(tip.height, tip.hash);
+        throw e;
+      }
     }
   }
 
@@ -263,8 +284,15 @@ export class AddrIndexer {
         `block ${tip.height} was replaced but is outside the undo window (MB_ADDR_UNDO_BLOCKS=${this.cfg.addrUndoBlocks}); delete addrindex.db and run addrindex again`,
       );
     }
-    // Monacoin Core keeps stale blocks, so the replaced block can still be read by hash.
-    const raw = await this.rpc.call<string>("getblock", [tip.hash, 0]);
+    // Monacoin Core keeps stale blocks, so the replaced block can still be read by hash,
+    // unless its chain is gone (e.g. a regtest reset): retrying would never help.
+    let raw: string;
+    try {
+      raw = await this.rpc.call<string>("getblock", [tip.hash, 0]);
+    } catch (e) {
+      if (isBlockNotFound(e)) throw chainReplaced(tip.height, tip.hash);
+      throw e;
+    }
     const block = parseBlock(Buffer.from(raw, "hex"));
     this.db.transaction(() => {
       for (const tx of block.txs) {
