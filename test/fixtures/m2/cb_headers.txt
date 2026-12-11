@@ -1,0 +1,7 @@
+HTTP/2 200 
+date: Sun, 06 Dec 2026 14:14:58 GMT
+content-type: application/json
+content-length: 342
+access-control-allow-origin: *
+access-control-allow-methods: GET, POST, OPTIONS
+access-control-allow-headers: DNT,X-Mx-ReqToken,Keep-Alive,User-Agent,X-Requested-With,If-Modified-Since,Cache-Control,Content-Type

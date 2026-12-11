@@ -1,0 +1,1 @@
+{"jsonrpc": "2.0", "result": {"n": 0, "value": 0.0, "scriptPubKey": {"hex": "6a243bf303be3c5a3c3abdbfed2983bb8aa42b142b69479867f57acdb6ba96d0212ff8571abf", "type": "nulldata", "asm": "OP_RETURN 3bf303be3c5a3c3abdbfed2983bb8aa42b142b69479867f57acdb6ba96d0212ff8571abf"}}, "id": 1}

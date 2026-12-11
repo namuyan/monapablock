@@ -1,0 +1,14 @@
+HTTP/1.1 200 OK
+Access-Control-Allow-Headers: *
+Access-Control-Allow-Methods: *
+Access-Control-Allow-Origin: *
+Cache-Control: public, max-age=60
+Content-Length: 535
+Content-Type: application/json
+Date: Sun, 06 Dec 2026 14:13:57 GMT
+Server: waitress
+X-Bitcoin-Height: 4181685
+X-Counterparty-Height: 4181685
+X-Counterparty-Ready: True
+X-Counterparty-Version: 11.5.0
+X-Ledger-State: Following

@@ -1,0 +1,36 @@
+{
+  "name": "monapablock",
+  "version": "0.1.0",
+  "description": "Market data and counterblock-compatible API service for Monaparty (counterparty-core v11 based)",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "bin": {
+    "monapablock": "./src/cli.ts"
+  },
+  "scripts": {
+    "index": "node src/cli.ts index",
+    "serve": "node src/cli.ts serve",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "check": "npm run typecheck && npm run lint && npm test"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "fastify": "^5.12.8",
+    "lossless-json": "^4.3.4",
+    "pino": "^10.4.0",
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.10",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
