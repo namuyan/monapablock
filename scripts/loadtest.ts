@@ -32,6 +32,8 @@
  *   --label TEXT       added to the result directory name
  *   --no-watch         do not poll the block height (is_ready every 15 s)
  *   --min-sat N        prepare: MONA (in 1e-8) a compose address must hold (200000)
+ *   --addresses N      prepare: distinct addresses and (address, asset) holdings (200). Above
+ *                      the server's caches (e.g. 20000) the address cases miss them
  *   --each             check: every entry of the case's list (e.g. --cases V7 --each)
  *
  * The old side's API v1 is asked through counterblock's proxy_to_counterpartyd (the path a
@@ -81,6 +83,7 @@ const { values: opt, positionals } = parseArgs({
     "no-watch": { type: "boolean", default: false },
     each: { type: "boolean", default: false },
     "min-sat": { type: "string", default: "200000" },
+    addresses: { type: "string" },
   },
 });
 
@@ -1008,8 +1011,21 @@ async function cmdPrepare(): Promise<void> {
   const holdings: Holding[] = [];
   const seenAddr = new Set<string>();
   const seenHold = new Set<string>();
+  // --addresses N: more distinct addresses (and holdings) than the server caches hold, so
+  // that the requests miss them (MB_CACHE_ENTRIES 5,000 per worker, MB_V2_CACHE_MB 64)
+  const want = num(opt.addresses ?? "200", "addresses");
+  const maxPages = Math.max(20, Math.ceil(want / 10));
   let cursor: string | number | null | undefined;
-  for (let page = 0; page < 20 && (addresses.length < 200 || holdings.length < 200); page++) {
+  for (
+    let page = 0;
+    page < maxPages && (addresses.length < want || holdings.length < want);
+    page++
+  ) {
+    if (page > 0 && page % 20 === 0) {
+      console.log(
+        `  credits page ${page}: addresses ${addresses.length}, holdings ${holdings.length}`,
+      );
+    }
     const q: string = `/v2/events?event_name=CREDIT&limit=1000${cursor ? `&cursor=${cursor}` : ""}`;
     const r: Paged<{ event: string; params: Record<string, unknown> }> = await getJson(
       `${base}${q}`,
@@ -1021,12 +1037,12 @@ async function cmdPrepare(): Promise<void> {
       if (typeof a !== "string" || !/^[A-Za-z0-9]{25,90}$/.test(a) || typeof asset !== "string")
         continue;
       if (c.excludeAddresses?.includes(a)) continue;
-      if (!seenAddr.has(a) && addresses.length < 200) {
+      if (!seenAddr.has(a) && addresses.length < want) {
         seenAddr.add(a);
         addresses.push(a);
       }
       const hk = `${a} ${asset}`;
-      if (!seenHold.has(hk) && holdings.length < 200) {
+      if (!seenHold.has(hk) && holdings.length < want) {
         seenHold.add(hk);
         holdings.push({ address: a, asset });
       }
