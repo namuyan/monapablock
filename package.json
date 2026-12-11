@@ -1,6 +1,6 @@
 {
   "name": "monapablock",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Market data and counterblock-compatible API service for Monaparty (counterparty-core v11 based)",
   "license": "MIT",
   "type": "module",
