@@ -250,6 +250,27 @@ describe("chain methods", () => {
     assert.deepEqual(info?.last_txns, ["bb".repeat(32), "aa".repeat(32)]);
   });
 
+  it("get_chain_address_info sums satoshis exactly", async () => {
+    const api = testApi([coreRoot()]);
+    // 0.1 + 0.2 MONA: a float sum gives 0.30000000000000004 and "30000000.000000004"
+    addUtxo(api.addrDb, ADDR, { txid: "c1".repeat(32), vout: 0, value: 10_000_000, height: TIP });
+    addUtxo(api.addrDb, ADDR, { txid: "c2".repeat(32), vout: 0, value: 20_000_000, height: TIP });
+    const r = await rpc(api, "get_chain_address_info", { addresses: [ADDR] });
+    const [info] = r.body.result as Record<string, Record<string, unknown>>[];
+    assert.equal(info?.info?.balance, 0.3);
+    assert.equal(info?.info?.balanceSat, "30000000.0");
+    assert.equal(info?.info?.unconfirmedBalance, "0.0");
+    assert.equal(info?.info?.unconfirmedBalanceSat, "0.0");
+
+    const empty = await rpc(testApi([coreRoot()]), "get_chain_address_info", {
+      addresses: [ADDR],
+    });
+    const [none] = empty.body.result as Record<string, Record<string, unknown>>[];
+    assert.equal(none?.info?.balance, 0);
+    assert.equal(none?.info?.balanceSat, "0");
+    assert.equal(none?.info?.unconfirmedBalanceSat, "0");
+  });
+
   it("get_insight_block_info is unsupported", async () => {
     const api = testApi([coreRoot()]);
     const r = await rpc(api, "get_insight_block_info", { block_hash: "00" });

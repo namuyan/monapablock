@@ -9,30 +9,33 @@ import { asInt, asString, asStringList, pathSafe, truthy } from "./params.ts";
 /** counterblock lib/processor/api.py: chain (Monacoin) helpers. */
 
 /**
- * A Python number that is int 0 until a float is added (counterblock used sum()
- * over float amounts, so an empty list stays the int 0 and prints as "0").
+ * A UTXO total kept as integer satoshis. counterblock summed float MONA amounts
+ * (sum() over floats, so an empty list stayed the int 0 and printed as "0") and
+ * the float sum could pick up noise such as "95877995117.00003"; here the sum is
+ * exact and only the text keeps the v9 shape ("0" when empty, else "<n>.0").
  */
-class PySum {
-  value = 0;
-  isFloat = false;
-  add(x: number) {
-    this.value += x;
-    this.isFloat = true;
+class SatSum {
+  sat = 0n;
+  any = false;
+  add(value: bigint) {
+    this.sat += value;
+    this.any = true;
   }
-  sub(o: PySum): PySum {
-    const r = new PySum();
-    r.value = this.value - o.value;
-    r.isFloat = this.isFloat || o.isFloat;
+  sub(o: SatSum): SatSum {
+    const r = new SatSum();
+    r.sat = this.sat - o.sat;
+    r.any = this.any || o.any;
     return r;
   }
-  str(): string {
-    return this.isFloat ? pyFloatStr(this.value) : String(this.value);
+  /** MONA as a number (0 when empty, as counterblock's int 0). */
+  mona(): number {
+    return this.any ? Number(this.sat) / 1e8 : 0;
   }
-  times(n: number): PySum {
-    const r = new PySum();
-    r.value = this.value * n;
-    r.isFloat = this.isFloat;
-    return r;
+  monaStr(): string {
+    return this.any ? pyFloatStr(this.mona()) : "0";
+  }
+  satStr(): string {
+    return this.any ? `${this.sat}.0` : "0";
   }
 }
 
@@ -47,22 +50,22 @@ async function chainAddressInfo(
   withTxns: boolean,
 ) {
   const utxos = addressUtxos(ctx, address);
-  const all = new PySum();
-  const confirmed = new PySum();
+  const all = new SatSum();
+  const confirmed = new SatSum();
   for (const u of utxos) {
-    const amount = Number(u.value) / 1e8;
-    all.add(amount);
-    if (u.confirmations > 0) confirmed.add(amount);
+    const value = BigInt(u.value);
+    all.add(value);
+    if (u.confirmations > 0) confirmed.add(value);
   }
   const unconfirmed = all.sub(confirmed);
   const result: Record<string, unknown> = {
     addr: address,
     info: {
       addrStr: address,
-      balance: confirmed.value,
-      balanceSat: confirmed.times(1e8).str(),
-      unconfirmedBalance: unconfirmed.str(),
-      unconfirmedBalanceSat: unconfirmed.times(1e8).str(),
+      balance: confirmed.mona(),
+      balanceSat: confirmed.satStr(),
+      unconfirmedBalance: unconfirmed.monaStr(),
+      unconfirmedBalanceSat: unconfirmed.satStr(),
     },
     block_height: await backendHeight(ctx),
   };
