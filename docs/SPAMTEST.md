@@ -1,6 +1,6 @@
 # 負荷試験: counterblock（v9）と monapablock（v11）の比較
 
-2026-12-09〜10 に実施した負荷試験の報告。旧構成（Monaparty v9: counterparty-server v9 ＋ counterblock）と新構成（Monaparty v11: counterparty-core v11 ＋ monapablock）を、**同じ機械・同じ要求の一覧**で比べた。
+2026-12-09〜10 に実施した負荷試験の報告。旧構成（Monaparty v9: counterparty-server v9 ＋ counterblock）と新構成（Monaparty v11: counterparty-core v11 ＋ monapablock）を、**同じ機械・同じ要求の一覧**で比べた。2026-12-11 に、分かった問題を直した monapablock で新構成を測り直した（7・8 章）。
 
 ## 1. 結論
 
