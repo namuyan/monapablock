@@ -7,8 +7,6 @@ Monaparty（counterparty-core v11 ベース）向けの集計サービスです�
 - **Esplora 形式の UTXO・履歴**（`/esplora/*`）: core の `--electrs-url` からも参照できる
 - **確認用の Web UI**（`/ui/`）: 鍵の操作はしません
 
-> 開発中です（v0.0.0）。API と DB の形は変わります。
-
 ## English summary
 
 monapablock indexes Monaparty events from counterparty-core v11 (API v2) into SQLite and serves
