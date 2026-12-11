@@ -6,3 +6,6 @@ data
 test
 coverage
 .env
+compare-out
+loadtest-out
+sysmon-out

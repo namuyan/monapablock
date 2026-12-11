@@ -1,0 +1,35 @@
+# monapablock with Docker Compose: `index`, `addrindex` and `serve` from one image.
+# counterparty-core v11, Monacoin Core and (optionally) kubo run on the host, so the
+# containers use the host network and reach them at 127.0.0.1. Every MB_* setting goes
+# in `.env` next to this file (copy .env.example). See docs/DEPLOY.md.
+#
+#   cp .env.example .env && vi .env
+#   docker compose up -d --build
+#   docker compose logs -f index
+
+x-monapablock: &monapablock
+  build: .
+  image: monapablock:local
+  network_mode: host
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 30s
+  env_file: .env
+  volumes:
+    - ${MB_DATA_HOST_DIR:?set MB_DATA_HOST_DIR in .env}:/data
+
+services:
+  index:
+    <<: *monapablock
+    command: ["index"]
+
+  addrindex:
+    <<: *monapablock
+    command: ["addrindex"]
+
+  serve:
+    <<: *monapablock
+    command: ["serve"]
+    environment:
+      # host network: listen on the loopback only; Caddy or cloudflared publishes it
+      MB_HOST: ${MB_HOST:-127.0.0.1}
