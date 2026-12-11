@@ -33,6 +33,13 @@ test("invalid values are rejected", () => {
   assert.throws(() => loadConfig({ MB_NETWORK: "testnet3" }));
   assert.throws(() => loadConfig({ MB_PORT: "abc" }));
   assert.throws(() => loadConfig({ MB_TRUST_PROXY: "maybe" }));
+  assert.throws(() => loadConfig({ MB_TRUST_PROXY: "true" }), /none, xff, cf/);
+});
+
+test("MB_TRUST_PROXY", () => {
+  assert.equal(loadConfig({}).trustProxy, "none");
+  assert.equal(loadConfig({ MB_TRUST_PROXY: "xff" }).trustProxy, "xff");
+  assert.equal(loadConfig({ MB_TRUST_PROXY: "CF" }).trustProxy, "cf");
 });
 
 test("lists and trailing slashes", () => {

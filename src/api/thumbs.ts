@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { openThumbDb, type ThumbDb } from "../indexer/thumbs.ts";
 import { isCid } from "../shared/monacard.ts";
+import { clientIp } from "./client-ip.ts";
 import type { ApiContext } from "./context.ts";
 import type { IpfsContent } from "./ipfs-proxy.ts";
 
@@ -53,7 +54,7 @@ export async function thumbHandler(ctx: ApiContext, req: FastifyRequest, reply: 
   } else if (req.headers["sec-fetch-site"] === "cross-site") {
     return plain(reply, 403, "This content is served to this site only");
   }
-  const d = ctx.thumbRateLimiter.check(req.ip);
+  const d = ctx.thumbRateLimiter.check(clientIp(ctx.config.trustProxy, req));
   if (d !== null && !d.allowed) {
     reply.header("retry-after", d.resetSeconds);
     return plain(

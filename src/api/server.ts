@@ -9,6 +9,7 @@ import Fastify, {
 import { esploraTxs, esploraUtxos } from "../esplora/esplora.ts";
 import { addressToScript } from "../shared/address.ts";
 import { stringifyJson, toJsonText } from "../shared/json.ts";
+import { clientIp } from "./client-ip.ts";
 import { type ApiContext, isCaughtUp, isCoreCaughtUp } from "./context.ts";
 import { ipfsHandler } from "./ipfs-proxy.ts";
 import { handleRpc, indexUnavailable, type MethodDef, RpcError } from "./jsonrpc.ts";
@@ -50,12 +51,6 @@ function cors(ctx: ApiContext, reply: FastifyReply): void {
 
 function json(reply: FastifyReply, status: number, body: unknown) {
   return reply.code(status).type("application/json").send(toJsonText(body));
-}
-
-function clientIp(ctx: ApiContext, req: FastifyRequest): string {
-  const real = req.headers["x-real-ip"];
-  if (ctx.config.trustProxy && typeof real === "string" && real !== "") return real;
-  return req.ip;
 }
 
 /** counterblock GET / (handle_get): health of core and of this service. */
@@ -205,7 +200,7 @@ function rateLimitHook(ctx: ApiContext) {
     } else {
       return;
     }
-    const d = limiter.check(req.ip);
+    const d = limiter.check(clientIp(ctx.config.trustProxy, req));
     if (!d) return;
     reply.header("x-ratelimit-limit", limit);
     reply.header("x-ratelimit-reset", d.resetSeconds);
@@ -260,7 +255,6 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
   const app = Fastify({
     loggerInstance: ctx.log as unknown as FastifyBaseLogger,
     logController: new LogController({ disableRequestLogging: true }),
-    trustProxy: ctx.config.trustProxy,
     bodyLimit: ctx.config.bodyLimit,
   });
 
@@ -300,7 +294,9 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
     app.post(path, async (req, reply) => {
       cors(ctx, reply);
       const raw = typeof req.body === "string" ? req.body : "";
-      const { status, body } = await handleRpc(raw, methods, ctx, { ip: clientIp(ctx, req) });
+      const { status, body } = await handleRpc(raw, methods, ctx, {
+        ip: clientIp(ctx.config.trustProxy, req),
+      });
       return json(reply, status, body);
     });
   }

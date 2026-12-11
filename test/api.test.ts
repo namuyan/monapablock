@@ -338,6 +338,46 @@ describe("protection of core (rate limit and /v2 cache)", () => {
     }
   });
 
+  it("counts by the header that MB_TRUST_PROXY names", async () => {
+    const env = { MB_RATE_LIMIT: "1", MB_CB_RATE_LIMIT: "0", MB_WORKERS: "1" };
+    const routes = () => [coreRoot(), on("core", "/v2/assets", { result: [] })];
+    const get = (api: ReturnType<typeof testApi>, headers: Record<string, string>) =>
+      api.app.inject({ method: "GET", url: "/v2/assets", remoteAddress: "127.0.0.1", headers });
+    const isReady = async (api: ReturnType<typeof testApi>, headers: Record<string, string>) => {
+      const r = await api.app.inject({
+        method: "POST",
+        url: "/api/",
+        remoteAddress: "127.0.0.1",
+        headers,
+        payload: '{"jsonrpc":"2.0","id":1,"method":"is_ready","params":{}}',
+      });
+      return JSON.parse(r.body).result.ip;
+    };
+    const xff = { "x-forwarded-for": "198.51.100.9, 203.0.113.1" };
+    const cf = { "cf-connecting-ip": "2001:db8::1" };
+
+    // none (default): the connection, so everyone behind a proxy is the exempt 127.0.0.1
+    const none = testApi(routes(), env);
+    for (let i = 0; i < 3; i++) assert.equal((await get(none, { ...xff, ...cf })).statusCode, 200);
+    assert.equal(await isReady(none, xff), "127.0.0.1");
+
+    // xff: the last entry (the one Caddy added); the client's own entries do not matter
+    const x = testApi(routes(), { ...env, MB_TRUST_PROXY: "xff" });
+    assert.equal(await isReady(x, xff), "203.0.113.1");
+    assert.equal((await get(x, xff)).statusCode, 200);
+    assert.equal((await get(x, { "x-forwarded-for": "1.2.3.4, 203.0.113.1" })).statusCode, 429);
+    assert.equal((await get(x, cf)).statusCode, 200); // no X-Forwarded-For: 127.0.0.1
+    assert.equal(await isReady(x, { "x-forwarded-for": "not-an-ip" }), "127.0.0.1");
+
+    // cf: CF-Connecting-IP; X-Forwarded-For is ignored
+    const c = testApi(routes(), { ...env, MB_TRUST_PROXY: "cf" });
+    assert.equal(await isReady(c, { ...cf, ...xff }), "2001:db8::1");
+    assert.equal((await get(c, cf)).statusCode, 200);
+    assert.equal((await get(c, { ...cf, "x-forwarded-for": "198.51.100.10" })).statusCode, 429);
+    assert.equal((await get(c, xff)).statusCode, 200); // no CF-Connecting-IP: 127.0.0.1
+    assert.equal(await isReady(c, { "cf-connecting-ip": "1.2.3.4, 5.6.7.8" }), "127.0.0.1");
+  });
+
   it("limits the counterblock JSON-RPC separately (MB_CB_RATE_LIMIT)", async () => {
     const api = testApi([coreRoot()], { MB_CB_RATE_LIMIT: "2", MB_WORKERS: "1" });
     const post = () =>

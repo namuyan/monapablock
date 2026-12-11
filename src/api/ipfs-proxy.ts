@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { isKnownCid } from "../shared/monacard.ts";
+import { clientIp } from "./client-ip.ts";
 import type { ApiContext } from "./context.ts";
 
 /**
@@ -142,7 +143,7 @@ export async function ipfsHandler(ctx: ApiContext, req: FastifyRequest, reply: F
     // browsers mark requests from other sites (an <img> on another page included)
     return plain(reply, 403, "This content is served to this site only");
   }
-  const d = ctx.ipfsRateLimiter.check(req.ip);
+  const d = ctx.ipfsRateLimiter.check(clientIp(ctx.config.trustProxy, req));
   if (d !== null && !d.allowed) {
     reply.header("retry-after", d.resetSeconds);
     return plain(

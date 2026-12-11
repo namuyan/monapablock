@@ -80,7 +80,7 @@ counterblock（v9）との比較: `ADDR=<アドレス> node scripts/compare-cb.t
 
 #### レート制限とリバースプロキシ
 
-レート制限は接続元の IP で数えます。Caddy などの後ろでは **`MB_TRUST_PROXY=true`** にしてください（`X-Forwarded-For` の IP で数える）。これを忘れると全員が `127.0.0.1` に見え、`MB_RATE_LIMIT_EXEMPT` で制限されません。回数はワーカーごとに `MB_RATE_LIMIT ÷ MB_WORKERS` で数えます（接続は各ワーカーに順に振られるので、合計がほぼ `MB_RATE_LIMIT` になる）。
+レート制限は接続元の IP で数えます。リバースプロキシの後ろでは **`MB_TRUST_PROXY`** で客の IP が入ったヘッダーを指定してください: Caddy なら `xff`（`X-Forwarded-For` の最後の IP）、cloudflared なら `cf`（`CF-Connecting-IP`）。既定の `none` のままだと全員が `127.0.0.1` に見え、`MB_RATE_LIMIT_EXEMPT` で制限されません。ヘッダーの無い要求（同じホストの core からの `/esplora/` など）は接続元の IP で数えます。指定したヘッダーは客が書き換えられないことが前提なので、`MB_PORT` はプロキシ以外から届かないようにしてください。回数はワーカーごとに `MB_RATE_LIMIT ÷ MB_WORKERS` で数えます（接続は各ワーカーに順に振られるので、合計がほぼ `MB_RATE_LIMIT` になる）。
 
 counterblock の公開サーバは `/_api` で受けていました。同じ URL を残すなら Caddy で書き換えます:
 
@@ -113,7 +113,7 @@ DEX の約定（`trades` 表）は取り込み時に作ります。時価総額�
 | `MB_POLL_INTERVAL_MS`         | `3000`                                                     | ZMQ が無いときのポーリング間隔                                                                                                                                                                                                 |
 | `MB_HOST`・`MB_PORT`          | `127.0.0.1`・4130（testnet4 14130、regtest 24200）         | 待ち受け（v9 の counterblock の 4100・14100 と重ならない番号）                                                                                                                                                                 |
 | `MB_WORKERS`                  | `2`                                                        | API のワーカー数（プロセス）。1 つ約 100 MB、負荷とキャッシュで 250 MB 前後まで増える。下の「ワーカー数」                                                                                                                      |
-| `MB_TRUST_PROXY`              | `false`                                                    | リバースプロキシ（Caddy など）の `X-Forwarded-For` を信用する                                                                                                                                                                  |
+| `MB_TRUST_PROXY`              | `none`                                                     | 客の IP を取るヘッダー: `none`（接続元）、`xff`（Caddy の `X-Forwarded-For`）、`cf`（cloudflared の `CF-Connecting-IP`）                                                                                                       |
 | `MB_RPC_PATHS`                | `/api,/api/`                                               | JSON-RPC と状態 JSON を受けるパス                                                                                                                                                                                              |
 | `MB_CORS_ALLOW_ORIGIN`        | `*`                                                        | JSON-RPC・状態 JSON（`MB_RPC_PATHS`）と `/v2/*` に付ける `Access-Control-Allow-Origin`。`none` で付けない。`/esplora/`・`/ipfs/`・`/thumb/` はそれぞれの `*_CROSS_SITE`                                                        |
 | `MB_QUOTE_ASSETS`             | `MONA,XMONA,XMP,SPACEMONA,CHAOSMONA,MPYEN,MONANA`          | ペアの相手（quote）の優先順                                                                                                                                                                                                    |

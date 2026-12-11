@@ -216,9 +216,9 @@ async function serveWorker(): Promise<number> {
 
 async function serve(): Promise<number> {
   const config = loadConfig();
-  if (cluster.isPrimary && config.rateLimit > 0 && !config.trustProxy) {
+  if (cluster.isPrimary && config.rateLimit > 0 && config.trustProxy === "none") {
     createLogger(config.logLevel, "api").warn(
-      "MB_TRUST_PROXY is false: behind a reverse proxy every client looks like 127.0.0.1 and is exempt from the rate limit",
+      "MB_TRUST_PROXY is none: behind a reverse proxy (Caddy: xff, cloudflared: cf) every client looks like 127.0.0.1 and is exempt from the rate limit",
     );
   }
   if (config.workers <= 1 || cluster.isWorker) return serveWorker();

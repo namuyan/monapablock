@@ -33,8 +33,8 @@ export interface Config {
   host: string;
   port: number;
   workers: number;
-  /** Trust X-Forwarded-For from a reverse proxy (Caddy). */
-  trustProxy: boolean;
+  /** Header that carries the client's IP: none, X-Forwarded-For (Caddy) or CF-Connecting-IP (cloudflared). */
+  trustProxy: TrustProxy;
   /** Paths that accept counterblock JSON-RPC requests. */
   rpcPaths: string[];
   /** Access-Control-Allow-Origin of the JSON-RPC, the status and /v2/* (null: none). */
@@ -190,6 +190,21 @@ function bool(env: Env, key: string, fallback: boolean): boolean {
   throw new Error(`${key} must be a boolean: ${v}`);
 }
 
+export const TRUST_PROXY = ["none", "xff", "cf"] as const;
+export type TrustProxy = (typeof TRUST_PROXY)[number];
+
+function trustProxy(env: Env): TrustProxy {
+  const v = env.MB_TRUST_PROXY;
+  if (v === undefined || v === "") return "none";
+  const m = TRUST_PROXY.find((x) => x === v.toLowerCase());
+  if (m === undefined) {
+    throw new Error(
+      `MB_TRUST_PROXY must be one of ${TRUST_PROXY.join(", ")} (xff behind Caddy, cf behind cloudflared): ${v}`,
+    );
+  }
+  return m;
+}
+
 function list(env: Env, key: string, fallback: readonly string[]): string[] {
   const v = env[key];
   if (v === undefined || v === "") return [...fallback];
@@ -246,7 +261,7 @@ export function loadConfig(env: Env = process.env): Config {
     host: str(env, "MB_HOST", "127.0.0.1"),
     port: int(env, "MB_PORT", DEFAULT_PORTS[net]),
     workers: Math.max(1, int(env, "MB_WORKERS", 2)),
-    trustProxy: bool(env, "MB_TRUST_PROXY", false),
+    trustProxy: trustProxy(env),
     rpcPaths: list(env, "MB_RPC_PATHS", ["/api", "/api/"]),
     corsAllowOrigin: corsOrigin(optStr(env, "MB_CORS_ALLOW_ORIGIN")),
     quoteAssets: list(env, "MB_QUOTE_ASSETS", DEFAULT_QUOTE_ASSETS),
