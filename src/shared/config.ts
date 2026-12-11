@@ -66,6 +66,8 @@ export interface Config {
   v2CacheBytes: number;
   /** Timeout for requests to core and Monacoin Core. */
   upstreamTimeoutMs: number;
+  /** Interval of the progress / status logs of `index`, `addrindex` and the thumbnail worker. */
+  logIntervalMs: number;
   /** How long serve keeps using core's last state while core does not answer (0: never). */
   coreStaleMs: number;
   /** get_raw_transactions: most events (and orders) of an address read from core. */
@@ -257,6 +259,7 @@ export function loadConfig(env: Env = process.env): Config {
     coreConcurrency: Math.max(1, int(env, "MB_CORE_CONCURRENCY", 8)),
     upstreamTimeoutMs: Math.max(1, int(env, "MB_UPSTREAM_TIMEOUT_MS", 30_000)),
     coreStaleMs: Math.max(0, int(env, "MB_CORE_STALE_MS", 60_000)),
+    logIntervalMs: Math.max(1000, int(env, "MB_LOG_INTERVAL_MS", 60_000)),
     rawTxMaxEvents: Math.max(1000, int(env, "MB_RAW_TX_MAX_EVENTS", 20_000)),
     cacheEntries: int(env, "MB_CACHE_ENTRIES", 5000),
     rateLimit: Math.max(0, int(env, "MB_RATE_LIMIT", 30)),

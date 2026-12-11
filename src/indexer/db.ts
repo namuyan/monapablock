@@ -114,15 +114,36 @@ export function migrate(db: Db, migrations: Migration[] = loadMigrations()): num
   return userVersion(db);
 }
 
+/**
+ * A statement prepared once per connection. Preparing on every call (millions of times
+ * over a full sync) keeps native memory until the wrappers are garbage-collected, which V8
+ * does not see as pressure.
+ */
+export function prepared(db: Db, sql: string): Database.Statement {
+  let map = PREPARED.get(db);
+  if (map === undefined) {
+    map = new Map();
+    PREPARED.set(db, map);
+  }
+  let stmt = map.get(sql);
+  if (stmt === undefined) {
+    stmt = db.prepare(sql);
+    map.set(sql, stmt);
+  }
+  return stmt;
+}
+const PREPARED = new WeakMap<Db, Map<string, Database.Statement>>();
+
 export function getMeta(db: Db, key: string): string | null {
-  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as
+  const row = prepared(db, "SELECT value FROM meta WHERE key = ?").get(key) as
     | { value: string }
     | undefined;
   return row?.value ?? null;
 }
 
 export function setMeta(db: Db, key: string, value: string): void {
-  db.prepare(
+  prepared(
+    db,
     "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
   ).run(key, value);
 }
@@ -139,7 +160,7 @@ export interface StoredBlock {
 
 export function lastBlock(db: Db): StoredBlock | null {
   return (
-    (db.prepare("SELECT * FROM blocks ORDER BY block_index DESC LIMIT 1").get() as
+    (prepared(db, "SELECT * FROM blocks ORDER BY block_index DESC LIMIT 1").get() as
       | StoredBlock
       | undefined) ?? null
   );
@@ -147,7 +168,7 @@ export function lastBlock(db: Db): StoredBlock | null {
 
 export function getStoredBlock(db: Db, blockIndex: number): StoredBlock | null {
   return (
-    (db.prepare("SELECT * FROM blocks WHERE block_index = ?").get(blockIndex) as
+    (prepared(db, "SELECT * FROM blocks WHERE block_index = ?").get(blockIndex) as
       | StoredBlock
       | undefined) ?? null
   );

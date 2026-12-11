@@ -5,6 +5,7 @@ import type { Config } from "../shared/config.ts";
 import { DEFAULT_QUOTE_ASSETS, XCP } from "../shared/constants.ts";
 import type { Logger } from "../shared/log.ts";
 import { fetchXcpSupply } from "../shared/market.ts";
+import { memoryMb } from "../shared/memory.ts";
 import { applyBlock, seedNativeAssets } from "./apply.ts";
 import { type Db, getMeta, getStoredBlock, lastBlock, rollbackTo, setMeta } from "./db.ts";
 import { fetchExtInfo } from "./extinfo-fetch.ts";
@@ -20,6 +21,7 @@ export type IndexerConfig = Pick<
     Pick<
       Config,
       | "quoteAssets"
+      | "logIntervalMs"
       | "extInfoFetch"
       | "ipfsApiUrl"
       | "ipfsPin"
@@ -286,6 +288,7 @@ export class Indexer {
       }
     }
     backoff = 1000;
+    const every = this.cfg.logIntervalMs ?? 60_000;
     let indexed = 0;
     let since = Date.now();
     while (!signal.aborted) {
@@ -293,22 +296,23 @@ export class Indexer {
         const r = await this.step();
         backoff = 1000;
         thumbs?.tick(r === "caught_up", lastBlock(this.db)?.block_index ?? null);
-        if (r === "indexed") {
-          indexed++;
-          if (Date.now() - since >= 10_000) {
-            const tip = lastBlock(this.db);
-            this.log.info(
-              {
-                height: tip?.block_index,
-                core: this.coreHeight,
-                blocksPerSec: +(indexed / ((Date.now() - since) / 1000)).toFixed(1),
-              },
-              "indexing",
-            );
-            indexed = 0;
-            since = Date.now();
-          }
-        } else if (r === "caught_up") {
+        if (r === "indexed") indexed++;
+        // "indexing" while syncing, "status" at the tip; both with this process's memory
+        if (Date.now() - since >= every) {
+          const tip = lastBlock(this.db);
+          this.log.info(
+            {
+              height: tip?.block_index,
+              core: this.coreHeight,
+              blocksPerSec: +(indexed / ((Date.now() - since) / 1000)).toFixed(1),
+              ...memoryMb(),
+            },
+            r === "indexed" ? "indexing" : "status",
+          );
+          indexed = 0;
+          since = Date.now();
+        }
+        if (r === "caught_up") {
           await this.compileMarketCaps();
           this.startExtInfoFetch();
           this.startIpfsPin();

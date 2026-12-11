@@ -159,6 +159,7 @@ DEX の約定（`trades` 表）は取り込み時に作ります。時価総額�
 | `MB_UI_MARKET_QUOTES`         | `XMP,MPYEN,MONANA`                                         | UI のマーケットの「相手の資産」の選択肢（「すべて」はこれらの合計）                                                                                                                                                            |
 | `MB_UI_IPFS_GATEWAY`          | `MB_IPFS_PROXY` なら `/ipfs/`、でなければなし              | UI の資産の画面の「原寸の画像を開く」の URL の先頭（`/ipfs/` か `https://<ゲートウェイ>/ipfs/`）。`none` で出さない。一覧・資産の画面の画像は縮小版だけを使う                                                                  |
 | `MB_LOG_LEVEL`                | `info`                                                     | ログの詳しさ                                                                                                                                                                                                                   |
+| `MB_LOG_INTERVAL_MS`          | `60000`                                                    | `index`（同期中 `indexing`、先端で `status`）・`addrindex`（`progress`）・縮小画像の worker（`thumbnails`）が進み具合とメモリ（`rssMb`・`heapUsedMb`・`heapTotalMb`・`externalMb`・`arrayBuffersMb`）をログに出す間隔          |
 
 ## ライセンス
 

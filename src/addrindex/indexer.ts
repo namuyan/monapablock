@@ -4,6 +4,7 @@ import type { JsonRpcClient } from "../api/upstreams.ts";
 import { hash160, p2pkhScript, p2wpkhScript } from "../shared/address.ts";
 import type { Config } from "../shared/config.ts";
 import type { Logger } from "../shared/log.ts";
+import { memoryMb } from "../shared/memory.ts";
 import {
   type Block,
   isPubkey,
@@ -19,7 +20,7 @@ export type AddrIndexConfig = Pick<
   Config,
   "network" | "pollIntervalMs" | "addrUndoBlocks" | "addrHistory" | "addrBatch"
 > &
-  Partial<Pick<Config, "addrMempool" | "addrMempoolMs">>;
+  Partial<Pick<Config, "addrMempool" | "addrMempoolMs" | "logIntervalMs">>;
 
 /** Mempool transactions fetched per pass (a flood is taken in over several passes). */
 const MEMPOOL_FETCH = 1000;
@@ -453,7 +454,7 @@ export class AddrIndexer {
         delay = 1000;
         since += n;
         const now = Date.now();
-        if (now - lastLog >= 10_000) {
+        if (now - lastLog >= (this.cfg.logIntervalMs ?? 60_000)) {
           const height = this.tip()?.height ?? null;
           const rate = (since * 1000) / (now - lastLog);
           const left =
@@ -465,7 +466,7 @@ export class AddrIndexer {
               height,
               chainHeight: this.chainHeight,
               walMb: this.walMb(),
-              rssMb: Math.round(process.memoryUsage.rss() / 1048576),
+              ...memoryMb(),
               blocksPerSec: Math.round(rate),
               // minutes to the chain tip at the current rate (later blocks hold more transactions)
               etaMin: left !== null && rate > 0 ? Math.round(left / rate / 60) : null,

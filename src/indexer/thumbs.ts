@@ -3,6 +3,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import Database from "better-sqlite3";
 import type { Logger } from "../shared/log.ts";
+import { memoryMb } from "../shared/memory.ts";
 import { isCid } from "../shared/monacard.ts";
 import type { Db } from "./db.ts";
 
@@ -306,6 +307,7 @@ export async function runThumbWorker(
   signal: AbortSignal,
   parentCaughtUp: () => boolean,
   idleSleepMs = IDLE_SLEEP_MS,
+  progressMs = PROGRESS_MS,
 ): Promise<void> {
   await maker.check();
   maker.queue();
@@ -315,7 +317,10 @@ export async function runThumbWorker(
   let queued = Date.now();
   const progress = (msg: string) => {
     const minutes = Math.max(1 / 60, (Date.now() - reported) / 60_000);
-    log.info({ ...maker.counts(), ...done, perMin: Math.round(done.made / minutes) }, msg);
+    log.info(
+      { ...maker.counts(), ...done, perMin: Math.round(done.made / minutes), ...memoryMb() },
+      msg,
+    );
     done.made = done.invalid = done.failed = 0;
     reported = Date.now();
   };
@@ -334,7 +339,7 @@ export async function runThumbWorker(
       continue;
     }
     done[r]++;
-    if (Date.now() - reported >= PROGRESS_MS) progress("thumbnails");
+    if (Date.now() - reported >= progressMs) progress("thumbnails");
   }
   progress(signal.aborted ? "thumbnail worker stopped" : "thumbnail worker done");
 }

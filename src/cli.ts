@@ -92,7 +92,7 @@ async function thumbsWorker(): Promise<number> {
   process.once("SIGINT", () => ac.abort());
   process.once("SIGTERM", () => ac.abort());
   try {
-    await runThumbWorker(maker, log, ac.signal, () => caughtUp);
+    await runThumbWorker(maker, log, ac.signal, () => caughtUp, undefined, config.logIntervalMs);
     return 0;
   } catch (e) {
     log.error({ err: (e as Error).message }, "thumbnail worker failed");
