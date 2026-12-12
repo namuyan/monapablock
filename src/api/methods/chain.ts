@@ -1,4 +1,11 @@
-import { addressHistory, addressPubkey, addressUtxos, getTransaction } from "../../esplora/data.ts";
+import {
+  addressHistory,
+  addressMempoolBalance,
+  addressMempoolTxids,
+  addressPubkey,
+  addressUtxos,
+  getTransaction,
+} from "../../esplora/data.ts";
 import { multisigMembers } from "../../shared/address.ts";
 import type { Json } from "../../shared/json.ts";
 import { pyFloatStr } from "../../shared/pyfmt.ts";
@@ -21,12 +28,6 @@ class SatSum {
     this.sat += value;
     this.any = true;
   }
-  sub(o: SatSum): SatSum {
-    const r = new SatSum();
-    r.sat = this.sat - o.sat;
-    r.any = this.any || o.any;
-    return r;
-  }
   /** MONA as a number (0 when empty, as counterblock's int 0). */
   mona(): number {
     return this.any ? Number(this.sat) / 1e8 : 0;
@@ -43,21 +44,26 @@ async function backendHeight(ctx: ApiContext): Promise<number | null> {
   return ctx.state.backendHeight();
 }
 
+/**
+ * insight's getaddressinfo over the address index: `balance` is the confirmed UTXOs (also
+ * those a mempool transaction spends), `unconfirmedBalance` what mempool transactions paid
+ * to the address minus what they spent from it (negative when spending), `uxtos` as
+ * Esplora /utxo (mempool-spent outputs left out, mempool outputs with confirmations 0) and
+ * `last_txns` the mempool transactions first.
+ */
 async function chainAddressInfo(
   ctx: ApiContext,
   address: string,
   withUtxos: boolean,
   withTxns: boolean,
 ) {
-  const utxos = addressUtxos(ctx, address);
-  const all = new SatSum();
   const confirmed = new SatSum();
-  for (const u of utxos) {
-    const value = BigInt(u.value);
-    all.add(value);
-    if (u.confirmations > 0) confirmed.add(value);
-  }
-  const unconfirmed = all.sub(confirmed);
+  for (const u of addressUtxos(ctx, address)) confirmed.add(BigInt(u.value));
+  const mp = addressMempoolBalance(ctx, address);
+  const unconfirmed = new SatSum();
+  unconfirmed.sat = mp.received - mp.spent;
+  // v9's text: "0" only when the address had no outputs at all
+  unconfirmed.any = confirmed.any || mp.any;
   const result: Record<string, unknown> = {
     addr: address,
     info: {
@@ -70,7 +76,7 @@ async function chainAddressInfo(
     block_height: await backendHeight(ctx),
   };
   if (withUtxos) {
-    result.uxtos = utxos.map((u) => ({
+    result.uxtos = addressUtxos(ctx, address, ctx.config.addrMempool).map((u) => ({
       address,
       txid: u.txid,
       vout: u.vout,
@@ -81,7 +87,14 @@ async function chainAddressInfo(
     }));
   }
   if (withTxns) {
-    result.last_txns = addressHistory(ctx, address).map((t) => t.txid);
+    const pending = addressMempoolTxids(ctx, address);
+    const seen = new Set(pending);
+    result.last_txns = [
+      ...pending,
+      ...addressHistory(ctx, address)
+        .map((t) => t.txid)
+        .filter((t) => !seen.has(t)),
+    ];
   }
   return result;
 }

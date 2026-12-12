@@ -90,7 +90,7 @@ docker compose logs -f index
 ## 5. counterparty-core との接続
 
 - core の compose（取引の組み立て）が UTXO を monapablock から取るように、core を `--electrs-url http://127.0.0.1:4130/esplora` 付きで起動します。
-- **`MB_ADDR_MEMPOOL`（既定 true）は `addrindex` と `serve` の両方に渡します**。`addrindex` が mempool を写し、`serve` の `/esplora/.../utxo` が未承認の出力（`confirmed: false`）を返すので、compose の `allow_unconfirmed_inputs=true` が効きます。
+- **`MB_ADDR_MEMPOOL`（既定 true）は `addrindex` と `serve` の両方に渡します**。`addrindex` が mempool を写し、`serve` の `/esplora/.../utxo` が未承認の出力（`confirmed: false`）を返すので、compose の `allow_unconfirmed_inputs=true` が効きます（`/txs` と `get_chain_address_info` の未承認の残高・取引も同じ写しから）。
 - core は同じホストから Esplora を呼ぶので、レート制限の対象外にしておく必要があります。**`MB_RATE_LIMIT_EXEMPT` は既定（`127.0.0.1,::1,::ffff:127.0.0.1`）を置き換える**ので、変えるときも 127.0.0.1 系を必ず残してください。
 - core を reparse・rollback したとき（ブロックのハッシュは同じで event_index が振り直される）は、`index` が起動時に検出して止まります。表示される高さで `node src/cli.ts reindex <高さ>` してください。
 

@@ -1,4 +1,9 @@
-import type { AddrHistoryEntry, AddrReader, AddrUtxo } from "../addrindex/db.ts";
+import type {
+  AddrHistoryEntry,
+  AddrMempoolBalance,
+  AddrReader,
+  AddrUtxo,
+} from "../addrindex/db.ts";
 import type { ApiContext } from "../api/context.ts";
 import { RpcError } from "../api/jsonrpc.ts";
 import { getStoredBlock } from "../indexer/db.ts";
@@ -47,6 +52,21 @@ export function addressUtxos(ctx: ApiContext, address: string, mempool = false):
 /** Newest confirmed transactions of `address` (at most MB_ADDR_HISTORY), newest first. */
 export function addressHistory(ctx: ApiContext, address: string): AddrHistoryEntry[] {
   return requireAddr(ctx).history(scriptOf(ctx, address), ctx.config.addrHistory);
+}
+
+/**
+ * txids of the mirrored mempool transactions paying to or spending from `address`, newest
+ * first (none with MB_ADDR_MEMPOOL=false).
+ */
+export function addressMempoolTxids(ctx: ApiContext, address: string): string[] {
+  if (!ctx.config.addrMempool) return [];
+  return requireAddr(ctx).mempoolTxids(scriptOf(ctx, address));
+}
+
+/** What mempool transactions paid to and spent from `address` (zero with MB_ADDR_MEMPOOL=false). */
+export function addressMempoolBalance(ctx: ApiContext, address: string): AddrMempoolBalance {
+  if (!ctx.config.addrMempool) return { received: 0n, spent: 0n, any: false };
+  return requireAddr(ctx).mempoolBalance(scriptOf(ctx, address));
 }
 
 /** A public key seen for `address` (P2PKH or P2WPKH), or null. */

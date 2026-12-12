@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import Fastify, {
   type FastifyBaseLogger,
@@ -223,16 +224,20 @@ async function esploraHandler(
   address: string,
   work: () => Promise<unknown>,
 ) {
-  if (!ADDRESS_RE.test(address) || !addressToScript(address, ctx.config.network)) {
+  const script = ADDRESS_RE.test(address) ? addressToScript(address, ctx.config.network) : null;
+  if (!script) {
     return reply.code(400).type("text/plain").send("Invalid address");
   }
   try {
     // the serialized body is cached until the next block (re-serializing dominated cache hits)
-    // and until the mempool mirror changes (/utxo includes the mempool)
+    // and until the mempool transactions of this address change (/utxo and /txs include
+    // them); other addresses keep their entries when the mempool moves
     const reader = ctx.addr.get();
     const addrTip = reader?.tip()?.height ?? null;
-    const seq = reader?.mempoolSeq() ?? "0";
-    const body = await ctx.cache.get(`esplora:${addrTip}:${seq}:${url}`, async () =>
+    const txids = ctx.config.addrMempool && reader ? reader.mempoolTxids(script) : [];
+    const mp =
+      txids.length === 0 ? "-" : createHash("sha1").update(txids.join(",")).digest("base64url");
+    const body = await ctx.cache.get(`esplora:${addrTip}:${mp}:${url}`, async () =>
       stringifyJson(await work()),
     );
     return reply.code(200).type("application/json").send(body);

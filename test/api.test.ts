@@ -4,6 +4,7 @@ import { parseJson } from "../src/shared/json.ts";
 import {
   ADDR,
   addHistory,
+  addMempoolTx,
   addPubkey,
   addUtxo,
   coreRoot,
@@ -269,6 +270,55 @@ describe("chain methods", () => {
     assert.equal(none?.info?.balance, 0);
     assert.equal(none?.info?.balanceSat, "0");
     assert.equal(none?.info?.unconfirmedBalanceSat, "0");
+  });
+
+  it("get_chain_address_info follows the mempool mirror", async () => {
+    const T = (c: string) => c.repeat(64);
+    const OTHER = "MRW5o6cGHHjFKJpq1ALfVuQwYzWWxD1HiE";
+    const run = async (env: Record<string, string>) => {
+      const api = testApi([coreRoot()], env);
+      const db = api.addrDb;
+      addUtxo(db, ADDR, { txid: T("1"), vout: 0, value: 100_000_000, height: TIP - 2 });
+      addUtxo(db, ADDR, { txid: T("2"), vout: 0, value: 20_000_000, height: TIP - 1 });
+      addHistory(db, ADDR, T("2"), TIP - 1);
+      addHistory(db, ADDR, T("1"), TIP - 2);
+      // tx3 spends T(1):0, pays 0.3 to OTHER and 0.69 back; tx4 spends that change and pays
+      // 0.68 back; tx5 (seen last) pays 0.05 from OTHER
+      addMempoolTx(db, T("3"), {
+        seen: 10,
+        outs: [
+          { vout: 0, address: OTHER, value: 30_000_000 },
+          { vout: 1, address: ADDR, value: 69_000_000 },
+        ],
+        spends: [{ txid: T("1"), vout: 0, address: ADDR }],
+      });
+      addMempoolTx(db, T("4"), {
+        seen: 11,
+        outs: [{ vout: 0, address: ADDR, value: 68_000_000 }],
+        spends: [{ txid: T("3"), vout: 1, address: ADDR }],
+      });
+      addMempoolTx(db, T("5"), { seen: 12, outs: [{ vout: 0, address: ADDR, value: 5_000_000 }] });
+      const r = await rpc(api, "get_chain_address_info", { addresses: [ADDR] });
+      return (r.body.result as Record<string, Record<string, unknown>>[])[0] ?? {};
+    };
+    const info = await run({});
+    // confirmed: 1.2 as before; unconfirmed: received 0.69 + 0.68 + 0.05, spent 1 + 0.69 (1.2 - 0.27 = 0.2 + 0.68 + 0.05)
+    assert.equal(info.info?.balance, 1.2);
+    assert.equal(info.info?.balanceSat, "120000000.0");
+    assert.equal(info.info?.unconfirmedBalance, "-0.27");
+    assert.equal(info.info?.unconfirmedBalanceSat, "-27000000.0");
+    assert.deepEqual(
+      (info.uxtos as unknown as { txid: string; confirmations: number }[]).map(
+        (u) => `${u.txid.slice(0, 1)}:${u.confirmations}`,
+      ),
+      ["2:2", "4:0", "5:0"],
+    );
+    assert.deepEqual(info.last_txns, [T("5"), T("4"), T("3"), T("2"), T("1")]);
+
+    const off = await run({ MB_ADDR_MEMPOOL: "false" });
+    assert.equal(off.info?.unconfirmedBalanceSat, "0.0");
+    assert.equal((off.uxtos as unknown as unknown[]).length, 2);
+    assert.deepEqual(off.last_txns, [T("2"), T("1")]);
   });
 
   it("get_insight_block_info is unsupported", async () => {

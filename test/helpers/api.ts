@@ -102,6 +102,36 @@ export function addHistory(db: AddrDb, address: string, txid: string, height: nu
   );
 }
 
+/**
+ * What addrindex mirrors for a mempool transaction `txid`: its outputs to addresses and the
+ * outputs (txid:vout of `address`) it spends.
+ */
+export function addMempoolTx(
+  db: AddrDb,
+  txid: string,
+  m: {
+    seen?: number;
+    outs?: { vout: number; address: string; value: number }[];
+    spends?: { txid: string; vout: number; address: string | null }[];
+  },
+): void {
+  const id = Buffer.from(txid, "hex");
+  db.prepare("INSERT INTO mempool_tx (txid, seen) VALUES (?, ?)").run(id, m.seen ?? 1);
+  for (const o of m.outs ?? []) {
+    db.prepare("INSERT INTO mempool_out (txid, vout, script_key, value) VALUES (?, ?, ?, ?)").run(
+      id,
+      o.vout,
+      keyOf(o.address),
+      o.value,
+    );
+  }
+  for (const p of m.spends ?? []) {
+    db.prepare(
+      "INSERT INTO mempool_spent (txid, vout, script_key, spender) VALUES (?, ?, ?, ?)",
+    ).run(Buffer.from(p.txid, "hex"), p.vout, p.address === null ? null : keyOf(p.address), id);
+  }
+}
+
 export function addPubkey(db: AddrDb, address: string, pubkey: string): void {
   db.prepare("INSERT INTO pubkeys (script_key, pubkey) VALUES (?, ?)").run(
     keyOf(address),

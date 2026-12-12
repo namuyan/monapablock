@@ -2,6 +2,7 @@ import type { ApiContext } from "../api/context.ts";
 import type { Json } from "../shared/json.ts";
 import {
   addressHistory,
+  addressMempoolTxids,
   addressUtxos,
   blockRef,
   getTransaction,
@@ -13,12 +14,14 @@ import { esploraScriptType, scriptToAsm } from "./script.ts";
 /**
  * Esplora-compatible address endpoints backed by the address index (`addrindex`) and
  * Monacoin Core, for counterparty-core's --electrs-url (lib/backend/electrs.py) and
- * API clients. Only what core and common wallets use is provided. /utxo follows the
- * mempool (MB_ADDR_MEMPOOL); /txs lists confirmed transactions only, at most the newest
+ * API clients. Only what core and common wallets use is provided. /utxo and /txs follow
+ * the mempool (MB_ADDR_MEMPOOL); confirmed transactions are at most the newest
  * MB_ADDR_HISTORY of an address.
  */
 
 export const TXS_PAGE = 25;
+/** Esplora's /txs: up to 50 mempool transactions before the first confirmed page. */
+export const TXS_MEMPOOL = 50;
 
 export interface EsploraStatus {
   confirmed: boolean;
@@ -147,9 +150,10 @@ export async function toEsploraTx(ctx: ApiContext, tx: RawTx, height: number | n
 }
 
 /**
- * GET /address/:a/txs: the newest 25 confirmed transactions (nothing unconfirmed is indexed).
- * GET /address/:a/txs/chain[/:last_seen_txid]: the next 25 after `lastSeen`, within the
- * MB_ADDR_HISTORY newest kept by the index.
+ * GET /address/:a/txs: up to 50 mempool transactions (newest seen first, status.confirmed
+ * false), then the newest 25 confirmed ones.
+ * GET /address/:a/txs/chain[/:last_seen_txid]: confirmed only, the next 25 after `lastSeen`,
+ * within the MB_ADDR_HISTORY newest kept by the index.
  */
 export async function esploraTxs(
   ctx: ApiContext,
@@ -164,6 +168,13 @@ export async function esploraTxs(
     page = i < 0 ? [] : chain.slice(i + 1, i + 1 + TXS_PAGE);
   }
   const out = [];
+  if (mode === "all") {
+    for (const txid of addressMempoolTxids(ctx, address).slice(0, TXS_MEMPOOL)) {
+      const tx = await getTransaction(ctx, txid);
+      // mined or evicted since the mirror was read: the confirmed page or nothing covers it
+      if (tx && Number(tx.confirmations ?? 0) === 0) out.push(await toEsploraTx(ctx, tx));
+    }
+  }
   for (const t of page) {
     const tx = await getTransaction(ctx, t.txid);
     if (tx) out.push(await toEsploraTx(ctx, tx, t.height));

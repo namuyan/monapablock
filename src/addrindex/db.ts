@@ -140,6 +140,16 @@ export interface AddrHistoryEntry {
   height: number;
 }
 
+/** Mempool transactions of a script: what they paid to it and what they spent from it. */
+export interface AddrMempoolBalance {
+  /** Satoshis of all mempool outputs to the script (also those a later mempool tx spends). */
+  received: bigint;
+  /** Satoshis of the outputs of the script (confirmed or mempool) spent by mempool txs. */
+  spent: bigint;
+  /** Any mempool transaction touches the script. */
+  any: boolean;
+}
+
 function num(v: number | bigint): number | bigint {
   return typeof v === "bigint" && v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : v;
 }
@@ -155,6 +165,9 @@ export class AddrReader {
     seq: Database.Statement;
     outs: Database.Statement;
     spent: Database.Statement;
+    txs: Database.Statement;
+    received: Database.Statement;
+    spentValue: Database.Statement;
   };
   readonly db: AddrDb;
 
@@ -182,10 +195,32 @@ export class AddrReader {
         )
         .safeIntegers(true),
       spent: db.prepare("SELECT txid, vout FROM mempool_spent WHERE script_key = ?"),
+      // mempool transactions paying to or spending from a script, newest seen first
+      txs: db.prepare(
+        `SELECT m.txid FROM (
+           SELECT txid FROM mempool_out WHERE script_key = ?
+           UNION SELECT spender FROM mempool_spent WHERE script_key = ?) m
+         LEFT JOIN mempool_tx t ON t.txid = m.txid
+         ORDER BY t.seen DESC, m.txid DESC`,
+      ),
+      received: db
+        .prepare(
+          "SELECT COUNT(*) AS n, COALESCE(SUM(value), 0) AS v FROM mempool_out WHERE script_key = ?",
+        )
+        .safeIntegers(true),
+      // an output is counted once even if two mirrored transactions spend it
+      spentValue: db
+        .prepare(
+          `SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(u.value, o.value, 0)), 0) AS v
+           FROM (SELECT DISTINCT txid, vout FROM mempool_spent WHERE script_key = ?) s
+           LEFT JOIN utxo u ON u.txid = s.txid AND u.vout = s.vout
+           LEFT JOIN mempool_out o ON o.txid = s.txid AND o.vout = s.vout`,
+        )
+        .safeIntegers(true),
     };
   }
 
-  /** Changes whenever the mempool mirror changes (part of the Esplora cache key). */
+  /** Changes whenever the mempool mirror changes. */
   mempoolSeq(): string {
     const r = this.mempool.seq.get() as { value: string } | undefined;
     return r?.value ?? "0";
@@ -232,6 +267,21 @@ export class AddrReader {
       });
     }
     return kept;
+  }
+
+  /** txids of the mempool transactions paying to or spending from a script, newest first. */
+  mempoolTxids(script: Uint8Array): string[] {
+    const key = scriptKey(script);
+    const rows = this.mempool.txs.all(key, key) as { txid: Buffer }[];
+    return rows.map((r) => r.txid.toString("hex"));
+  }
+
+  /** Received and spent by mempool transactions (insight's unconfirmed balance). */
+  mempoolBalance(script: Uint8Array): AddrMempoolBalance {
+    const key = scriptKey(script);
+    const r = this.mempool.received.get(key) as { n: bigint; v: bigint };
+    const s = this.mempool.spentValue.get(key) as { n: bigint; v: bigint };
+    return { received: r.v, spent: s.v, any: r.n > 0n || s.n > 0n };
   }
 
   /** Newest first. */

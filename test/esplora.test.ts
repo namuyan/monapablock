@@ -11,6 +11,7 @@ import { pubkeyToAddress } from "../src/shared/address.ts";
 import {
   ADDR,
   addHistory,
+  addMempoolTx,
   addUtxo,
   coreRoot,
   fixture,
@@ -114,6 +115,58 @@ describe("Esplora adapter", () => {
     // the cached answer of the same block is not reused once the mirror changed
     assert.deepEqual(await run({}), ["2:true", "3:false"]);
     assert.deepEqual(await run({ MB_ADDR_MEMPOOL: "false" }), ["1:true", "2:true"]);
+  });
+
+  it("/txs puts the mempool transactions first; the cache follows each address", async () => {
+    const T = (c: string) => c.repeat(64);
+    const OTHER = "MRW5o6cGHHjFKJpq1ALfVuQwYzWWxD1HiE";
+    const memTx = (txid: string, confirmations = 0) => ({
+      txid,
+      confirmations,
+      vin: [{ txid: prevTxid, vout: 0, scriptSig: { hex: "" }, sequence: 4294967295 }],
+      vout: [
+        {
+          n: 0,
+          value: 0.05,
+          scriptPubKey: { hex: "76a914", type: "pubkeyhash", addresses: [ADDR] },
+        },
+      ],
+    });
+    const api = testApi([
+      coreRoot(),
+      on("core", `/v2/bitcoin/transactions/${String(btcTx.txid)}`, { result: btcTx }),
+      on("core", `/v2/bitcoin/transactions/${prevTxid}`, { result: prevTx }),
+      on("core", `/v2/bitcoin/transactions/${T("a")}`, { result: memTx(T("a")) }),
+      on("core", `/v2/bitcoin/transactions/${T("b")}`, { result: memTx(T("b")) }),
+      // mined since the mirror was read: left to the confirmed page
+      on("core", `/v2/bitcoin/transactions/${T("c")}`, { result: memTx(T("c"), 1) }),
+    ]);
+    const db = api.addrDb;
+    addHistory(db, ADDR, String(btcTx.txid), TIP - 99);
+    addMempoolTx(db, T("a"), { seen: 5, outs: [{ vout: 0, address: ADDR, value: 5_000_000 }] });
+    addMempoolTx(db, T("c"), { seen: 6, outs: [{ vout: 0, address: ADDR, value: 5_000_000 }] });
+    const get = async (url: string) => {
+      const res = await api.app.inject({ method: "GET", url });
+      return (JSON.parse(res.body) as { txid: string; status: { confirmed: boolean } }[]).map(
+        (t) => `${t.txid.slice(0, 1)}:${t.status.confirmed}`,
+      );
+    };
+    const confirmed = `${String(btcTx.txid).slice(0, 1)}:true`;
+    assert.deepEqual(await get(`/esplora/address/${ADDR}/txs`), ["a:false", confirmed]);
+    // /txs/chain stays confirmed only
+    assert.deepEqual(await get(`/esplora/address/${ADDR}/txs/chain`), [confirmed]);
+
+    const seen = () => api.seen.filter((s) => s.includes("/v2/bitcoin/transactions/")).length;
+    const fetched = seen();
+    await get(`/esplora/address/${ADDR}/txs`);
+    assert.equal(seen(), fetched, "cached");
+    // another address's mempool transaction keeps this address's entry
+    addMempoolTx(db, T("d"), { seen: 7, outs: [{ vout: 0, address: OTHER, value: 1 }] });
+    await get(`/esplora/address/${ADDR}/txs`);
+    assert.equal(seen(), fetched, "still cached");
+    // a new one of this address does not
+    addMempoolTx(db, T("b"), { seen: 8, outs: [{ vout: 0, address: ADDR, value: 1 }] });
+    assert.deepEqual(await get(`/esplora/address/${ADDR}/txs`), ["b:false", "a:false", confirmed]);
   });
 
   it("serves /txs with prevouts and asm that core's pubkey_from_tx can read", async () => {

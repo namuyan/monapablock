@@ -49,7 +49,7 @@ node src/cli.ts serve            # API（JSON-RPC・/v2 の proxy・Esplora）�
 - アドレスごとの直近の取引（`MB_ADDR_HISTORY` 件。全履歴は持たない）
 - アドレスごとの公開鍵 1 つ（P2PKH・P2WPKH の支払い入力、P2PK の出力から。core の `search_pubkey`・`get_pubkey_for_address` 用）
 
-使った出力は直近 `MB_ADDR_UNDO_BLOCKS`（既定 1,000）ブロック分を残し、再編成（reorg）のときは 1 ブロックずつ戻します。それより深い再編成では止まるので、`addrindex.db` を消して作り直してください。未承認の取引は、先端に追いついている間だけ mempool を写して Esplora の `/utxo` に出します（`MB_ADDR_MEMPOOL`。`/txs` などは承認済みだけ）。
+使った出力は直近 `MB_ADDR_UNDO_BLOCKS`（既定 1,000）ブロック分を残し、再編成（reorg）のときは 1 ブロックずつ戻します。それより深い再編成では止まるので、`addrindex.db` を消して作り直してください。未承認の取引は、先端に追いついている間だけ mempool を写して Esplora の `/utxo`・`/txs` と `get_chain_address_info` に出します（`MB_ADDR_MEMPOOL`）。
 
 `get_chain_address_info`・`get_pubkey_for_address` と `/esplora/*` はこの索引を使います。`/esplora/address/<a>/txs` の取引の中身は Monacoin Core の `getrawtransaction` で取るので、Monacoin Core に `txindex=1` が要ります。
 

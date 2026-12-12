@@ -97,8 +97,9 @@ export interface Config {
   /** SQLite page cache of the `addrindex` writer, in MB. */
   addrCacheMb: number;
   /**
-   * `addrindex` mirrors Monacoin Core's mempool at the tip and Esplora /utxo includes it
-   * (core's compose with allow_unconfirmed_inputs). false: confirmed outputs only.
+   * `addrindex` mirrors Monacoin Core's mempool at the tip; Esplora /utxo (core's compose
+   * with allow_unconfirmed_inputs), /txs and get_chain_address_info include it.
+   * false: confirmed only.
    */
   addrMempool: boolean;
   /** How often `addrindex` compares the mempool (and checks for a block) at the tip. */

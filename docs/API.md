@@ -125,13 +125,13 @@ Monacoin Core の高さ（core から）
 
 #### `get_chain_address_info`
 
-アドレスの MONA の残高・UTXO・直近の取引（addrindex。承認済みだけ）
+アドレスの MONA の残高・UTXO・直近の取引（addrindex。未承認は mempool の写しから）
 
-| 引数                   | 型        | 必須 | 既定値 | 説明                                       |
-| ---------------------- | --------- | ---- | ------ | ------------------------------------------ |
-| `addresses`            | list[str] | ○    |        | アドレスのリスト                           |
-| `with_uxtos`           | bool      |      | true   | UTXO を含める（綴りは v9 のまま）          |
-| `with_last_txn_hashes` | bool      |      | true   | 直近の取引（最大 50 件、新しい順）を含める |
+| 引数                   | 型        | 必須 | 既定値 | 説明                                                                     |
+| ---------------------- | --------- | ---- | ------ | ------------------------------------------------------------------------ |
+| `addresses`            | list[str] | ○    |        | アドレスのリスト                                                         |
+| `with_uxtos`           | bool      |      | true   | UTXO を含める（綴りは v9 のまま）                                        |
+| `with_last_txn_hashes` | bool      |      | true   | 直近の取引（mempool の取引の後に承認済みを最大 50 件、新しい順）を含める |
 
 #### `get_optimal_fee_per_kb`
 
@@ -517,12 +517,13 @@ counterparty-core の `--electrs-url http://<host>:<port>/esplora` に指定で�
 | パス                                         | 内容                                                                                         |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | `/esplora/address/<a>/utxo`                  | UTXO の全件。承認済みを古い順、その後に未承認（mempool）の出力。mempool で使われた出力は除く |
-| `/esplora/address/<a>/txs`                   | 承認済みの取引の新しい順、最初の 25 件                                                       |
-| `/esplora/address/<a>/txs/chain`             | 同上                                                                                         |
+| `/esplora/address/<a>/txs`                   | 未承認（mempool）の取引を最大 50 件、その後に承認済みの取引の新しい順、最初の 25 件          |
+| `/esplora/address/<a>/txs/chain`             | 承認済みの取引の新しい順、最初の 25 件                                                       |
 | `/esplora/address/<a>/txs/chain/<last_txid>` | `<last_txid>` の次の 25 件                                                                   |
 
 - `/utxo` の各要素: `{txid, vout, value, status: {confirmed, block_height, block_hash, block_time}}`。未承認は `status: {"confirmed": false}` だけ。mempool は `addrindex` が先端にいる間 `MB_ADDR_MEMPOOL_MS`（既定 1 秒）ごとに写すので、送金から反映まで最大 1 秒ほどかかります（`MB_ADDR_MEMPOOL=false` で承認済みだけ）。
-- `/txs` の各要素は Esplora と同じ形（`vin` に `prevout`、`vout` に `scriptpubkey_*`、`status`）。アドレスごとに直近 `MB_ADDR_HISTORY`（既定 50）件までしか持たないので、それより古い取引は出ません。未承認の取引は出しません。
+- `/txs` の各要素は Esplora と同じ形（`vin` に `prevout`、`vout` に `scriptpubkey_*`、`status`）。アドレスごとに直近 `MB_ADDR_HISTORY`（既定 50）件までしか持たないので、それより古い取引は出ません。未承認の取引は `/txs` の先頭に `status: {"confirmed": false}` で出します（そのアドレスが受け取った取引・使った取引、mempool に写した新しい順。Esplora と同じく `/txs/chain` には出しません）。
+- 応答は次のブロックまで、または**そのアドレスの** mempool の取引が変わるまでキャッシュします（ほかのアドレスの mempool の変化では消えません）。
 - 誤ったアドレス・txid は 400（本文はテキスト）。索引が無いときは 503、Monacoin Core に届かなければ 502。
 
 ## 6. IPFS（`/ipfs/`）と縮小画像（`/thumb/`）

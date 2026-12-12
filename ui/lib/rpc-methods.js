@@ -42,7 +42,8 @@ export const RPC_METHODS = {
     args: [{ name: "block_hash", type: "str", required: true, description: "ブロックのハッシュ" }],
   },
   get_chain_address_info: {
-    description: "アドレスの MONA の残高・UTXO・直近の取引（addrindex。承認済みだけ）",
+    description:
+      "アドレスの MONA の残高・UTXO・直近の取引（addrindex。未承認は mempool の写しから）",
     args: [
       { name: "addresses", type: ADDRS, required: true, description: "アドレスのリスト" },
       {
@@ -57,7 +58,7 @@ export const RPC_METHODS = {
         type: "bool",
         required: false,
         default: "true",
-        description: "直近の取引（最大 50 件、新しい順）を含める",
+        description: "直近の取引（mempool の取引の後に承認済みを最大 50 件、新しい順）を含める",
       },
     ],
   },

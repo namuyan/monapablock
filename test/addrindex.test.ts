@@ -332,6 +332,18 @@ describe("AddrIndexer", () => {
     // spend:0 is spent, tx1's change is spent by tx2: only tx2's output is new
     assert.deepEqual(withMempool(SCRIPT_A), [`${spendB.txid}:0:2`, `${tx2.txid}:0:null`]);
     assert.ok(withMempool(SCRIPT_B).includes(`${tx1.txid}:0:null`));
+    // insight's balances: confirmed + (received - spent in the mempool) = what /utxo shows
+    const sum = (us: { value: number | bigint }[]) => us.reduce((a, u) => a + BigInt(u.value), 0n);
+    for (const script of [SCRIPT_A, SCRIPT_B]) {
+      const b = reader.mempoolBalance(script);
+      assert.ok(b.any);
+      assert.equal(
+        sum(reader.utxos(script)) + b.received - b.spent,
+        sum(reader.utxos(script, true)),
+      );
+    }
+    assert.deepEqual(new Set(reader.mempoolTxids(SCRIPT_A)), new Set([tx1.txid, tx2.txid]));
+    assert.deepEqual(reader.mempoolTxids(SCRIPT_B), [tx1.txid]);
     // without the mempool nothing changes (get_chain_address_info)
     assert.deepEqual(
       reader.utxos(SCRIPT_A).map((u) => `${u.txid}:${u.vout}`),
