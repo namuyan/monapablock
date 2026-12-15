@@ -7,7 +7,14 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "includes": ["**", "!web/dist", "!data", "!test/fixtures", "!ui/vendor"]
+    "includes": [
+      "**",
+      "!web/dist",
+      "!data",
+      "!test/fixtures",
+      "!ui/vendor",
+      "!share/monacard-v1.json"
+    ]
   },
   "formatter": {
     "enabled": true,

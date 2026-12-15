@@ -19,6 +19,7 @@ import { isCacheableV2 } from "./protect.ts";
 import { registerRoot } from "./root.ts";
 import { thumbHandler } from "./thumbs.ts";
 import { registerUi } from "./ui.ts";
+import { registerUpload } from "./upload.ts";
 import { UpstreamError } from "./upstreams.ts";
 
 /** counterblock's CORS headers (lib/processor/api.py _set_cors_headers). */
@@ -362,6 +363,7 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
     const handler = (req: FastifyRequest, reply: FastifyReply) => thumbHandler(ctx, req, reply);
     app.route({ method: ["GET", "HEAD"], url: "/thumb/*", handler });
   }
+  registerUpload(app, ctx);
   registerRoot(app, ctx);
   if (ctx.config.ui) registerUi(app, ctx);
 

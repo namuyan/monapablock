@@ -8,6 +8,7 @@ import {
   NETWORKS,
   type Network,
 } from "./constants.ts";
+import { DEFAULT_V1_FILE } from "./monacard-v1.ts";
 
 /**
  * All settings come from environment variables (prefix MB_), so the same image
@@ -136,6 +137,21 @@ export interface Config {
   thumbRateLimit: number;
   /** Bytes of thumbnails cached per worker (0 disables). */
   thumbCacheBytes: number;
+  /**
+   * Monacard 1.0 list (share/monacard-v1.json or MB_MONACARD_V1_FILE): the API returns these
+   * cards (ver "1") for assets the chain never made a card, and `index` pins and thumbnails
+   * their images. null when MB_MONACARD_V1 is off.
+   */
+  monacardV1File: string | null;
+  /**
+   * POST /api/upload_image (card.mona.jp compatible): add a card image to the IPFS node
+   * without pinning it; `index` pins it once a card on chain names its CID. Needs MB_IPFS.
+   */
+  monacardUpload: boolean;
+  /** Uploads per IP per hour (0 disables the limit). Split across workers. */
+  uploadRateLimit: number;
+  /** Uploads per hour from all IPs together (0 disables the limit). Split across workers. */
+  uploadTotalPerHour: number;
   /** Serve the web UI on /ui/. */
   ui: boolean;
   /**
@@ -313,6 +329,12 @@ export function loadConfig(env: Env = process.env): Config {
     esploraCrossSite: bool(env, "MB_ESPLORA_CROSS_SITE", true),
     thumbRateLimit: Math.max(0, int(env, "MB_THUMB_RATE_LIMIT", 200)),
     thumbCacheBytes: Math.max(0, int(env, "MB_THUMB_CACHE_MB", 32)) * 1024 * 1024,
+    monacardV1File: bool(env, "MB_MONACARD_V1", true)
+      ? path.resolve(expandHome(str(env, "MB_MONACARD_V1_FILE", DEFAULT_V1_FILE)))
+      : null,
+    monacardUpload: ipfs && bool(env, "MB_MONACARD_UPLOAD", false),
+    uploadRateLimit: Math.max(0, int(env, "MB_UPLOAD_RATE_LIMIT", 10)),
+    uploadTotalPerHour: Math.max(0, int(env, "MB_UPLOAD_TOTAL_PER_HOUR", 200)),
     ui: bool(env, "MB_UI", true),
     uiIpfsGateway: uiBase(env, "MB_UI_IPFS_GATEWAY", ipfsProxy ? "/ipfs/" : null),
     uiBrowse: bool(env, "MB_UI_BROWSE", false),

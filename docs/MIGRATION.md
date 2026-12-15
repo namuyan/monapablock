@@ -108,6 +108,8 @@ monapablock は、価格の要約（`price_in_*`・`aggregated_*`・`total_suppl
 ## 7. monapablock で増えたもの
 
 - **モナカード**: `get_monacard_info`・`get_monacards`（API.md）。説明文の扱いは counterblock と同じ（作成時と、数量 0 の説明文の変更）で、発行の追加・ロックの空の説明文ではカードは消えません。
+- **モナカード 1.0**: チェーンに無い 1.0 のカードを、同梱の写しから `ver: "1"`・`source: "v1"` で返します（チェーン上でカードになったことの無い資産だけ。API.md）。
+- **画像のアップロード**: card.mona.jp 互換の `POST /api/upload_image`（任意、`MB_MONACARD_UPLOAD`）。ピン留めはカードがチェーンに載ってから。
 - **IPFS**: モナカードの画像と `ipfs://` の拡張情報をこのノードの kubo にピン留めし、`/ipfs/<cid>`（チェーン上の CID だけ）と縮小画像 `/thumb/<cid>.webp` で返します（`MB_IPFS`）。
 - **API v2 の proxy**（`/v2/*`、キャッシュ付き）と **Esplora 形式**（`/esplora/*`）。
 - **Web UI**（`/ui/`）: 鍵を扱わない確認用の画面と API コンソール。

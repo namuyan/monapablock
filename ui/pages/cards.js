@@ -107,7 +107,7 @@ export default {
         <li v-for="c in data.cards" :key="c.asset">
           <a :href="'#/asset/' + encodeURIComponent(c.asset)">
             <card-image :cid="c.cid" :alt="c.name ?? c.asset" />
-            <strong class="card-name" :title="c.name">{{ c.name }}</strong>
+            <strong class="card-name" :title="c.name"><span v-if="c.source === 'v1'" class="badge" :title="$t('cards.v1Hint')">{{ $t("cards.v1") }}</span> {{ c.name }}</strong>
             <span class="muted small card-asset" :title="c.asset_longname ?? c.asset">{{ c.asset_longname ?? c.asset }}</span>
           </a>
         </li>

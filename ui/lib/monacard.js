@@ -32,6 +32,26 @@ export function parseMonacard(description) {
 }
 
 /**
+ * The description that moves a Monacard 1.0 card to 2.0: minified JSON with the card's
+ * name, owner, desc, tag and its 1.0 CID (the image is not uploaded again). The asset's owner
+ * writes it with an issuance of quantity 0 (a description change; allowed on locked assets
+ * too). Same as v2Description in src/shared/monacard-v1.ts.
+ * @param {{ name: string|null, owner: string|null, desc: string|null, tag: string|null, cid: string }} c
+ */
+export function v2Description(c) {
+  const card = { name: c.name ?? "", owner: c.owner ?? "", desc: c.desc ?? "" };
+  if (c.tag) card.tag = c.tag;
+  card.cid = c.cid;
+  card.ver = "2";
+  return JSON.stringify({ monacard: card });
+}
+
+/** Bytes of a text in UTF-8 (the size of a description on chain). */
+export function utf8Bytes(text) {
+  return new TextEncoder().encode(text).length;
+}
+
+/**
  * URL of an IPFS CID through a gateway ("/ipfs/" or "https://gw.example/ipfs/").
  * Returns null when no gateway is configured or the CID looks wrong.
  * @param {string} cid

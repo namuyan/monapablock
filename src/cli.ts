@@ -14,6 +14,7 @@ import { openThumbDb, runThumbWorker, ThumbMaker } from "./indexer/thumbs.ts";
 import { loadConfig, redactConfig } from "./shared/config.ts";
 import { stringifyJson } from "./shared/json.ts";
 import { createLogger } from "./shared/log.ts";
+import { useV1Cards } from "./shared/monacard-v1.ts";
 
 const USAGE = `usage: monapablock <command>
 
@@ -40,6 +41,8 @@ function version(): string {
 async function index(): Promise<number> {
   const config = loadConfig();
   const log = createLogger(config.logLevel, "indexer");
+  const v1 = useV1Cards(config);
+  if (config.monacardV1File !== null) log.info({ cards: v1.byAsset.size }, "Monacard 1.0 list");
   const db = openDb(config.dbPath);
   const core = new CoreClient(config.coreUrl);
   const spawnThumbWorker = () =>
@@ -71,6 +74,7 @@ async function index(): Promise<number> {
 async function thumbsWorker(): Promise<number> {
   const config = loadConfig();
   const log = createLogger(config.logLevel, "thumbs");
+  useV1Cards(config);
   if (!config.ipfsApiUrl) {
     log.error("MB_IPFS is off");
     return 1;
@@ -191,6 +195,7 @@ async function reindex(args: string[]): Promise<number> {
 async function serveWorker(): Promise<number> {
   const config = loadConfig();
   const log = createLogger(config.logLevel, "api");
+  useV1Cards(config);
   // loaded here so that the cluster primary (which only supervises) stays small
   const { createContext } = await import("./api/context.ts");
   const { buildServer } = await import("./api/server.ts");
@@ -216,6 +221,8 @@ async function serveWorker(): Promise<number> {
 
 async function serve(): Promise<number> {
   const config = loadConfig();
+  // fail here, once, rather than in every worker (which the primary would restart forever)
+  if (cluster.isPrimary) useV1Cards(config);
   if (cluster.isPrimary && config.rateLimit > 0 && config.trustProxy === "none") {
     createLogger(config.logLevel, "api").warn(
       "MB_TRUST_PROXY is none: behind a reverse proxy (Caddy: xff, cloudflared: cf) every client looks like 127.0.0.1 and is exempt from the rate limit",

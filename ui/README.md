@@ -12,7 +12,7 @@
 | `lib/client.js`   | `MonapaClient`: JSON-RPC（`rpc(method, params)`）と API v2（`v2(path, query)`）。失敗は `ApiError`（`kind`: network・http・rpc・parse）                   |
 | `lib/json.js`     | 2^53 を超える整数を BigInt のまま読む `parseJson`・書く `stringifyJson`                                                                                   |
 | `lib/format.js`   | 数量の正規化（`normalizeQuantity`、BigInt で正確に）、桁区切り、時刻、検索語の判定                                                                        |
-| `lib/monacard.js` | モナカードの説明文の解釈（`parseMonacard`）、縮小画像の URL（`thumbUrl`）、原寸の URL（`ipfsUrl`）                                                        |
+| `lib/monacard.js` | モナカードの説明文の解釈（`parseMonacard`）、縮小画像の URL（`thumbUrl`）、原寸の URL（`ipfsUrl`）、1.0 から 2.0 への移行用の説明文（`v2Description`）    |
 | `lib/decode.js`   | トランザクションの読み取り（`decodeTransaction`。TxParser の代わり。解析は counterparty-core の `/v2/transactions/info`・`unpack` が行う）                |
 | `components.js`   | Vue の共通部品（読み込み中・空・エラーの表示、通信の記録と curl のコピー、資産・アドレスのリンク）                                                        |
 | `pages/`          | 画面（トップ、マーケット、ペア、資産、アドレス、モナカード、tx を読む、API コンソール）。各画面の下の「この画面の通信」に、実際に送ったリクエストが出ます |

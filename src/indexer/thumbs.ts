@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import type { Logger } from "../shared/log.ts";
 import { memoryMb } from "../shared/memory.ts";
 import { isCid } from "../shared/monacard.ts";
+import { v1Cards } from "../shared/monacard-v1.ts";
 import type { Db } from "./db.ts";
 
 /**
@@ -178,7 +179,7 @@ export class ThumbMaker {
     }
   }
 
-  /** Add card CIDs not seen yet; returns how many were added. */
+  /** Add card CIDs (on chain and 1.0) not seen yet; returns how many were added. */
   queue(): number {
     const cids = (
       this.main.prepare("SELECT DISTINCT cid FROM monacards WHERE cid IS NOT NULL").all() as {
@@ -186,6 +187,7 @@ export class ThumbMaker {
       }[]
     )
       .map((r) => r.cid)
+      .concat([...v1Cards().cids])
       .filter(isCid);
     const insert = this.tdb.prepare(
       "INSERT OR IGNORE INTO thumbs (cid, status, updated_at) VALUES (?, 'pending', ?)",

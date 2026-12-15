@@ -2,17 +2,18 @@
 
 monapablock が外に出す API の一覧です。counterblock（Monaparty v9）からの乗り換えで変わる点は [MIGRATION.md](MIGRATION.md)、設置のしかたは [DEPLOY.md](DEPLOY.md) を見てください。
 
-| パス                          | 内容                                                 | 既定              |
-| ----------------------------- | ---------------------------------------------------- | ----------------- |
-| `POST /api`・`/api/`          | counterblock 互換の JSON-RPC 2.0                     | 有効              |
-| `GET /api`・`/api/`           | counterblock と同じキーの状態 JSON                   | 有効              |
-| `GET /healthz`                | 追いついているか                                     | 有効              |
-| `/v2/*`                       | counterparty-core の API v2 への proxy               | 有効              |
-| `GET /esplora/address/<a>/…`  | Esplora 形式の UTXO・取引                            | 有効              |
-| `GET /ipfs/<cid>[/<path>]`    | チェーン上の CID の中身（kubo から）                 | 無効（`MB_IPFS`） |
-| `GET /thumb/<cid>.webp`       | モナカードの画像の縮小版                             | 無効（`MB_IPFS`） |
-| `GET /ui/`・`/ui/config.json` | Web UI と、その設定                                  | 有効              |
-| `GET /`・`/robots.txt`        | このサーバーの機能の一覧（HTML）、検索エンジンの拒否 | 有効              |
+| パス                          | 内容                                                     | 既定                         |
+| ----------------------------- | -------------------------------------------------------- | ---------------------------- |
+| `POST /api`・`/api/`          | counterblock 互換の JSON-RPC 2.0                         | 有効                         |
+| `GET /api`・`/api/`           | counterblock と同じキーの状態 JSON                       | 有効                         |
+| `GET /healthz`                | 追いついているか                                         | 有効                         |
+| `/v2/*`                       | counterparty-core の API v2 への proxy                   | 有効                         |
+| `GET /esplora/address/<a>/…`  | Esplora 形式の UTXO・取引                                | 有効                         |
+| `GET /ipfs/<cid>[/<path>]`    | チェーン上の CID の中身（kubo から）                     | 無効（`MB_IPFS`）            |
+| `GET /thumb/<cid>.webp`       | モナカードの画像の縮小版                                 | 無効（`MB_IPFS`）            |
+| `POST /api/upload_image`      | モナカード 2.0 の画像のアップロード（card.mona.jp 互換） | 無効（`MB_MONACARD_UPLOAD`） |
+| `GET /ui/`・`/ui/config.json` | Web UI と、その設定                                      | 有効                         |
+| `GET /`・`/robots.txt`        | このサーバーの機能の一覧（HTML）、検索エンジンの拒否     | 有効                         |
 
 数量はすべて整数（分割可能な資産は 1 = 10⁻⁸）です。2⁵³ を超える整数も、JSON の数値のまま丸めずに返します（JavaScript で読むときは `JSON.parse` では桁が落ちるので注意。UI の `ui/lib/json.js` が例）。
 
@@ -22,12 +23,13 @@ monapablock が外に出す API の一覧です。counterblock（Monaparty v9）
 
 接続元の IP ごとに、30 秒あたりの回数で数えます（`MB_TRUST_PROXY` でリバースプロキシのヘッダーから IP を取る。DEPLOY.md）。
 
-| 対象                  | 設定                  | 既定 |
-| --------------------- | --------------------- | ---- |
-| JSON-RPC と状態 JSON  | `MB_CB_RATE_LIMIT`    | 60   |
-| `/v2/*`・`/esplora/*` | `MB_RATE_LIMIT`       | 30   |
-| `/ipfs/`              | `MB_IPFS_RATE_LIMIT`  | 30   |
-| `/thumb/`             | `MB_THUMB_RATE_LIMIT` | 200  |
+| 対象                  | 設定                                   | 既定 |
+| --------------------- | -------------------------------------- | ---- |
+| JSON-RPC と状態 JSON  | `MB_CB_RATE_LIMIT`                     | 60   |
+| `/v2/*`・`/esplora/*` | `MB_RATE_LIMIT`                        | 30   |
+| `/ipfs/`              | `MB_IPFS_RATE_LIMIT`                   | 30   |
+| `/thumb/`             | `MB_THUMB_RATE_LIMIT`                  | 200  |
+| `/api/upload_image`   | `MB_UPLOAD_RATE_LIMIT`（1 時間あたり） | 10   |
 
 - 応答に `x-ratelimit-limit`・`x-ratelimit-reset`（秒）を付けます。超えると HTTP 429 と `retry-after`。本文は JSON-RPC なら `{"jsonrpc":"2.0","error":{"code":-32000,"message":"Too many requests: …"},"id":null}`、それ以外は `{"error":"Too many requests: …"}`。
 - `MB_RATE_LIMIT_EXEMPT`（既定は 127.0.0.1・::1）の IP は数えません。
@@ -542,6 +544,54 @@ counterparty-core の `--electrs-url http://<host>:<port>/esplora` に指定で�
 - まだ作っていなければ 404（`Cache-Control: no-store`）。あれば `public, max-age=2592000`、ETag。
 - 既定で他サイトからも使えます（CORS `*`）。
 
-## 7. Web UI（`/ui/`）
+### モナカードの戻り値と 1.0 のカード
+
+`get_monacard_info`・`get_monacards` のカードは `{asset, asset_longname, name, owner, desc, tag, cid, ver, block_index, source, pin_status}` です。
+
+- `source`: `"chain"`（チェーン上の説明文）か `"v1"`（1.0 のカード）。
+- 1.0 のカードは card.mona.jp だけに登録され、チェーンには無いものです（2021 年に新規の受付を終了）。monapablock はその写し（`share/monacard-v1.json`）を持ち、**チェーン上で一度もカードになっていない資産に限って** `ver: "1"`・`source: "v1"`・`block_index: null` で返します（`MB_MONACARD_V1=false` で返さない）。資産の説明文を 2.0 形式に変えれば、それ以降はチェーンの内容を返します。
+- `get_monacards` では 1.0 のカードをチェーン上のカードの後ろ（登録の新しい順）に並べます。
+- 1.0 のカードの画像は card.mona.jp が付けた CID をそのまま使い、`/ipfs/`・`/thumb/`・ピン留めの対象に含めます。
+
+### 1.0 から 2.0 への移行
+
+資産の所有者が、数量 0 の発行で説明文を次の形に変えます（ロックされた資産でもできます）。画像は 1.0 の CID を使うので、アップロードし直す必要はありません。Web UI の資産の画面に、この説明文を組み立てて表示します。
+
+```json
+{
+  "monacard": {
+    "name": "…",
+    "owner": "…",
+    "desc": "…",
+    "tag": "…",
+    "cid": "<1.0 の CID>",
+    "ver": "2"
+  }
+}
+```
+
+## 7. モナカードの画像のアップロード（`POST /api/upload_image`）
+
+card.mona.jp の `upload_image` と同じ使い方です（`MB_MONACARD_UPLOAD=true`、`MB_IPFS` が必要）。
+
+- 要求: `multipart/form-data` の `image` という欄に画像のファイル。
+- 画像: PNG・JPEG・GIF、10 MB 未満、560×800・840×1200・1260×1800 のどれか（モナカード 2.0 の仕様）。
+- 成功: HTTP 200 `{"success":{"cid":"<CID>"}}`。CID は card.mona.jp と同じ作り方（CIDv1、sha3-256、raw leaves、256 KiB ごと。256 KiB 以下は `bafkr…`、それより大きいと `bafyb…`）。
+- 失敗: HTTP 4xx・5xx と `{"error":{"message":"<英語> <日本語>"}}`。ウォレットはこの文をそのまま利用者に見せられます。
+
+| HTTP | 場合                                                         |
+| ---- | ------------------------------------------------------------ |
+| 400  | `multipart/form-data` でない、`image` が無い・空             |
+| 405  | GET などの POST 以外                                         |
+| 413  | 10 MB 以上                                                   |
+| 415  | PNG・JPEG・GIF でない                                        |
+| 422  | 大きさ（幅×高さ）が仕様の 3 種類でない                       |
+| 429  | IP ごとの回数（`MB_UPLOAD_RATE_LIMIT`、1 時間）を超えた      |
+| 502  | このサーバーの IPFS ノード（kubo）が答えない・保存できない   |
+| 503  | 全体の回数（`MB_UPLOAD_TOTAL_PER_HOUR`）を超えた、混んでいる |
+
+**ピン留めはしません**。アップロードは kubo に追加するだけで、その CID を使うカードがチェーンに載ってから `index` がピン留めします（5 分ごと）。使われなかった画像は、kubo のガベージコレクションが有効なら消えます。ウォレットは「アップロード → 発行の取引」の順に行い、アップロードが失敗したら取引を出さないでください。
+
+## 8. Web UI（`/ui/`）
 
 鍵を扱わない確認用の静的サイトです。`/ui/config.json` に UI が使う設定（network・version・rpc_path・v2・ipfs_gateway・thumb_base・quote_assets・browse・market_quotes）を返します。別の静的サーバーに置いて流用するときは `ui/README.md` を見てください。

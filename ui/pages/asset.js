@@ -1,5 +1,6 @@
 import { api, store, useLoad } from "../components.js";
-import { ipfsUrl, parseMonacard, splitTags } from "../lib/monacard.js";
+import { ipfsUrl, parseMonacard, splitTags, utf8Bytes, v2Description } from "../lib/monacard.js";
+import { ref } from "../vendor/vue.esm-browser.prod.js";
 
 /**
  * One asset: get_assets_info, get_monacard_info, get_asset_extended_info, get_asset_history
@@ -36,7 +37,34 @@ export default {
       // MONA and XMP have no issuance history (counterblock answers KeyError)
       if (!["MONA", "XMP"].includes(info.data.asset)) history.run();
     });
-    return { info, card, ext, history, holders, since, parseMonacard, ipfsUrl, splitTags, store };
+    const copied = ref(false);
+    const copy = async (text) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied.value = true;
+        setTimeout(() => {
+          copied.value = false;
+        }, 2000);
+      } catch {
+        // the text is selectable in the box
+      }
+    };
+    return {
+      info,
+      card,
+      ext,
+      history,
+      holders,
+      since,
+      parseMonacard,
+      ipfsUrl,
+      splitTags,
+      store,
+      v2Description,
+      utf8Bytes,
+      copied,
+      copy,
+    };
   },
   template: `
   <section>
@@ -47,7 +75,7 @@ export default {
           <figure class="card">
             <card-image :cid="c.cid" :alt="c.name ?? asset" />
             <figcaption>
-              <strong>{{ c.name }}</strong><br>
+              <strong>{{ c.name }}</strong> <span v-if="c.source === 'v1'" class="badge">{{ $t("asset.v1") }}</span><br>
               <span class="muted">{{ $t("asset.cardOwner") }}: {{ c.owner }}</span><br>
               <template v-for="t in splitTags(c.tag)" :key="t"><a :href="'#/cards?tag=' + encodeURIComponent(t)" class="badge">{{ t }}</a> </template>
               <p>{{ c.desc }}</p>
@@ -80,6 +108,14 @@ export default {
           <dd><pre class="desc">{{ data.description }}</pre></dd>
         </dl>
       </div>
+      <section v-if="card.status === 'ok' && card.data && card.data.source === 'v1'" class="note">
+        <h3>{{ $t("asset.v1Title") }}</h3>
+        <p>{{ $t("asset.v1Text") }}</p>
+        <p class="small">{{ $t("asset.v1Owner", { owner: data.owner }) }}</p>
+        <p class="small muted">{{ $t("asset.v1Json", { n: utf8Bytes(v2Description(card.data)) }) }}</p>
+        <pre class="desc">{{ v2Description(card.data) }}</pre>
+        <button type="button" @click="copy(v2Description(card.data))">{{ copied ? $t("asset.v1Copied") : $t("asset.v1Copy") }}</button>
+      </section>
       <load-state :state="ext" quiet-empty v-slot="{ data: x }">
         <h3>{{ $t("asset.extinfo") }}（{{ x.info_status }}）</h3>
         <json-view :value="x" />

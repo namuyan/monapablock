@@ -131,6 +131,11 @@ ingress:
 - **kubo の API（5001）は外に出さないでください**。monapablock は kubo に `offline=true` で問い合わせ、チェーン上に出てきた CID だけを返します。
 - `index` は追いついている間、5 分ごとにモナカードの画像と `ipfs://` の拡張情報を kubo にピン留めします（ログ `IPFS pins`）。失敗は 5 分から倍々に、最長 1 日の間隔で試し直します。
 - `/ipfs/` は既定で他サイトから使えません（`MB_IPFS_PROXY_CROSS_SITE=false`）。原寸の画像を別の公開ゲートウェイで見せるなら `MB_UI_IPFS_GATEWAY=https://<ゲートウェイ>/ipfs/`。
+- モナカード 1.0 のカード（チェーンに無い。`share/monacard-v1.json`）の画像もピン留め・縮小の対象です（`MB_MONACARD_V1`、既定で有効）。一覧は凍結されたデータで、更新は不要です。
+- 画像のアップロード（`POST /api/upload_image`）は `MB_MONACARD_UPLOAD=true` で有効になります（既定は無効）。外から書き込める入口なので、使う場合は次を守ってください。
+  - `MB_TRUST_PROXY` を正しく設定する（アップロードの回数制限は 127.0.0.1 も数えるので、設定が無いと全員で 1 つの枠を使い切ります）。
+  - アップロードはピン留めしません。kubo のガベージコレクション（`ipfs daemon --enable-gc` や定期的な `ipfs repo gc`）を使うと、カードに使われなかった画像が消えます。ただし、アップロードから取引の承認・ピン留め（5 分ごと）までの間に GC が走ると画像が消えるので、GC の間隔は 1 日以上にしてください。GC を使わない場合、使われなかった画像は残り続けます。
+  - cloudflared・Caddy の本文の上限を 11 MB 以上にする（Cloudflare の無料プランは 100 MB まで）。
 - 縮小画像は `MB_DATA_DIR/thumbs.db`（SQLite）に入ります。未作成が多いとき（初回など）は `index` が子プロセス `thumbs-worker` で順に作り、それ以外は待ち時間に 1 枚ずつ作ります（ログ `thumbnails`）。`thumbs.db` は消しても作り直されます（monapablock.db の作り直しの影響は受けません）。
 
 ## 8. serve のワーカーとメモリ
@@ -168,4 +173,6 @@ ingress:
 | JSON-RPC が 503 `index is not available`      | `index` をまだ動かしていない、`MB_DATA_DIR`・`MB_NETWORK` が `serve` と違う、開発版の DB |
 | 全員が同じ回数制限を受ける／制限が効かない    | `MB_TRUST_PROXY` の設定（6 章）                                                          |
 | `/ipfs/`・`/thumb/` が 404 のまま             | `MB_IPFS=true` が無い、kubo が動いていない、まだピン留め・縮小していない                 |
+| 起動時に `cannot read the Monacard 1.0 list`  | `MB_MONACARD_V1_FILE` の誤り・`share/` が無い。使わないなら `MB_MONACARD_V1=false`       |
+| `/api/upload_image` が 404                    | `MB_MONACARD_UPLOAD=true` と `MB_IPFS=true` の両方が要る                                 |
 | Windows で `npm ci` が失敗する                | Node 22 では better-sqlite3 のビルド済みが無い。Node 24 を使う（運用は Linux を推奨）    |

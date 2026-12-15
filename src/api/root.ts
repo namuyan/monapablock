@@ -18,6 +18,8 @@ export interface Feature {
   rateLimit: number | null;
   /** why it is off for now (shown with 無効) */
   waiting?: string;
+  /** a limit that is not per 30 seconds (shown instead of rateLimit) */
+  limitText?: string;
 }
 
 export function features(ctx: ApiContext): Feature[] {
@@ -87,6 +89,16 @@ export function features(ctx: ApiContext): Feature[] {
       rateLimit: limit(c.thumbRateLimit),
     },
     {
+      id: "upload",
+      path: "/api/upload_image (POST)",
+      label:
+        "モナカード 2.0 の画像のアップロード（card.mona.jp 互換。ピン留めはカードがチェーンに載ってから）",
+      enabled: c.monacardUpload,
+      cors,
+      rateLimit: null,
+      limitText: c.uploadRateLimit > 0 ? `${c.uploadRateLimit} 回／1 時間` : undefined,
+    },
+    {
       id: "healthz",
       path: "/healthz",
       label: "死活監視（200／503）",
@@ -114,7 +126,7 @@ export function rootHtml(ctx: ApiContext): string {
       return `<tr><td><code>${path}</code></td><td>${esc(f.label)}</td>
 <td class="${f.enabled ? "on" : "off"}">${f.enabled ? "有効" : f.waiting ? `無効（${esc(f.waiting)}）` : "無効"}</td>
 <td><code>${f.cors === null ? "なし" : esc(f.cors)}</code></td>
-<td>${f.rateLimit === null ? "なし" : `${f.rateLimit} 回／30 秒`}</td></tr>`;
+<td>${f.limitText !== undefined ? esc(f.limitText) : f.rateLimit === null ? "なし" : `${f.rateLimit} 回／30 秒`}</td></tr>`;
     })
     .join("\n");
   return `<!doctype html>

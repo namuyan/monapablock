@@ -1,4 +1,5 @@
 import type { Db } from "../indexer/db.ts";
+import { v1Cards } from "./monacard-v1.ts";
 
 /**
  * Monacard (https://card.mona.jp/): an asset whose description is JSON with a "monacard"
@@ -79,8 +80,9 @@ export function splitIpfsUrl(url: string): [string, string] | null {
 export type PinKind = "monacard" | "asset_info" | "image";
 
 /**
- * Every CID seen on chain with its kind: Monacard images (all versions of every card) and,
- * like counterblock's ipfs.py, ipfs:// extended asset info and the ipfs:// image it names.
+ * Every CID seen on chain with its kind: Monacard images (all versions of every card, and the
+ * 1.0 cards of MB_MONACARD_V1) and, like counterblock's ipfs.py, ipfs:// extended asset info
+ * and the ipfs:// image it names.
  */
 export function knownCids(db: Db): Map<string, PinKind> {
   const out = new Map<string, PinKind>();
@@ -89,6 +91,7 @@ export function knownCids(db: Db): Map<string, PinKind> {
   }[]) {
     if (isCid(r.cid)) out.set(r.cid, "monacard");
   }
+  for (const cid of v1Cards().cids) out.set(cid, "monacard");
   for (const r of db
     .prepare(
       "SELECT DISTINCT description FROM asset_descriptions WHERE description LIKE 'ipfs://%'",
@@ -114,9 +117,10 @@ export function knownCids(db: Db): Map<string, PinKind> {
   return out;
 }
 
-/** Whether `cid` was seen on chain (the /ipfs/ proxy serves nothing else). */
+/** Whether `cid` was seen on chain or is a 1.0 card's (the /ipfs/ proxy serves nothing else). */
 export function isKnownCid(db: Db, cid: string): boolean {
   if (!isCid(cid)) return false;
+  if (v1Cards().cids.has(cid)) return true;
   if (db.prepare("SELECT 1 FROM monacards WHERE cid = ? LIMIT 1").get(cid) !== undefined)
     return true;
   return knownCids(db).has(cid);
@@ -127,6 +131,11 @@ export interface CardRow {
   asset: string;
   card: string | null;
   block_index: number;
+}
+
+/** Whether the chain ever made the asset a card (then the chain decides, not the 1.0 list). */
+export function hasChainCard(db: Db, asset: string): boolean {
+  return db.prepare("SELECT 1 FROM monacards WHERE asset = ? LIMIT 1").get(asset) !== undefined;
 }
 
 /** The asset's current card (its last row), or null. */

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { v1FromDetails } from "../scripts/monacard-v1.ts";
 import { sniffType } from "../src/api/ipfs-proxy.ts";
 import type { CoreBlock, CoreEvent } from "../src/core-client/client.ts";
 import { applyBlock, seedNativeAssets } from "../src/indexer/apply.ts";
@@ -15,6 +16,16 @@ import {
   splitIpfsUrl,
   splitTags,
 } from "../src/shared/monacard.ts";
+import {
+  DEFAULT_V1_FILE,
+  setV1Cards,
+  useV1Cards,
+  type V1Card,
+  V1Cards,
+  v1Cards,
+  v2Description,
+} from "../src/shared/monacard-v1.ts";
+import { v2Description as uiV2Description } from "../ui/lib/monacard.js";
 import { coreRoot, rpc, testApi } from "./helpers/api.ts";
 
 // DAMP on mainnet (a real card)
@@ -237,6 +248,7 @@ describe("monacard: API", () => {
         cid: DAMP_CID,
         ver: "2",
         block_index: 10,
+        source: "chain",
         pin_status: null,
       },
     ]);
@@ -318,5 +330,143 @@ describe("monacard: API", () => {
     assert.equal(sniffType(Buffer.from('<?xml version="1.0"?><svg/>'), ""), "image/svg+xml");
     assert.equal(sniffType(Buffer.from('{"a":1}'), "x"), "application/json");
     assert.equal(sniffType(Buffer.from("zzz"), ""), "application/octet-stream");
+  });
+});
+
+const V1_CID = `bafkrmih3ogjz6kxzdg7kawc3imjjkc7olk7gekxz77vtksdh7h5wzyx5au`;
+function v1(asset: string, o: Partial<V1Card> = {}): V1Card {
+  return {
+    asset,
+    asset_longname: null,
+    name: `${asset} card`,
+    owner: "someone",
+    desc: "old card",
+    tag: "old",
+    cid: V1_CID,
+    imgur_url: "https://i.imgur.com/x.png",
+    regist_time: 1_515_506_338,
+    update_time: 1_515_506_338,
+    ...o,
+  };
+}
+
+describe("monacard: 1.0 list", () => {
+  it("is used only for assets the chain never made a card", async () => {
+    const db = setup();
+    setV1Cards(
+      new V1Cards([
+        v1("PLAIN"),
+        v1("XCARD"), // was a card on chain (now plain): the chain decides
+        v1("DAMP"), // a card on chain: the chain decides
+        v1("BAD", { cid: "not-a-cid" }), // dropped
+      ]),
+    );
+    try {
+      assert.equal(v1Cards().byAsset.size, 3);
+      assert.equal(knownCids(db).get(V1_CID), "monacard");
+      assert.equal(isKnownCid(db, V1_CID), true);
+      const t = testApi([coreRoot()]);
+      const tdb = t.ctx.db as Db;
+      seedNativeAssets(tdb);
+      chain(tdb);
+      const r = await rpc(t, "get_monacard_info", { assets: ["PLAIN", "XCARD", "DAMP"] });
+      const out = r.body.result as Record<string, Json>[];
+      assert.deepEqual(
+        out.map((c) => [c.asset, c.ver, c.source, c.block_index]),
+        [
+          ["PLAIN", "1", "v1", null],
+          ["DAMP", "2", "chain", 10],
+        ],
+      );
+      assert.deepEqual(out[0], {
+        asset: "PLAIN",
+        asset_longname: null,
+        name: "PLAIN card",
+        owner: "someone",
+        desc: "old card",
+        tag: "old",
+        cid: V1_CID,
+        ver: "1",
+        block_index: null,
+        source: "v1",
+        pin_status: null,
+      });
+      // listed after the chain's cards, and found by keyword, tag and owner
+      const all = (await rpc(t, "get_monacards", {})).body.result as {
+        total: number;
+        cards: { asset: string }[];
+      };
+      assert.deepEqual(
+        all.cards.map((c) => c.asset),
+        ["DAMP", "PLAIN"],
+      );
+      for (const p of [{ keyword: "old card" }, { tag: "old" }, { owner: "someone" }]) {
+        const k = (await rpc(t, "get_monacards", p)).body.result as { total: number };
+        assert.equal(k.total, 1, JSON.stringify(p));
+      }
+    } finally {
+      setV1Cards(V1Cards.EMPTY);
+    }
+  });
+
+  it("builds the 2.0 description of a 1.0 card (server and UI alike)", () => {
+    const c = v1("PLAIN", { name: 'A "quoted" <card>', tag: null });
+    const d = v2Description(c);
+    assert.equal(
+      d,
+      `{"monacard":{"name":"A \\"quoted\\" <card>","owner":"someone","desc":"old card","cid":"${V1_CID}","ver":"2"}}`,
+    );
+    assert.equal(uiV2Description(c), d);
+    // what the chain would make of it
+    assert.equal(parseMonacardObject(d)?.cid, V1_CID);
+  });
+
+  it("is made from card_detail: 1.0, shown, unescaped", () => {
+    const cards = v1FromDetails([
+      {
+        asset: "B",
+        asset_longname: "",
+        card_name: "Tom &amp; Jerry &quot;1&quot; &#039;x&#039; &lt;y&gt;",
+        owner_name: "o",
+        add_description: "d",
+        tag: "",
+        cid: V1_CID,
+        imgur_url: "https://i.imgur.com/a.png",
+        ver: "1",
+        is_good_status: "true",
+        regist_time: "1515506338",
+        update_time: 1515506339,
+      },
+      { asset: "A", ver: "2", is_good_status: "true", cid: V1_CID },
+      { asset: "C", ver: "1", is_good_status: "false", cid: V1_CID },
+      { asset: "D", ver: "1", is_good_status: "true", cid: "" },
+    ]);
+    assert.deepEqual(cards, [
+      {
+        asset: "B",
+        asset_longname: null,
+        name: `Tom & Jerry "1" 'x' <y>`,
+        owner: "o",
+        desc: "d",
+        tag: null,
+        cid: V1_CID,
+        imgur_url: "https://i.imgur.com/a.png",
+        regist_time: 1515506338,
+        update_time: 1515506339,
+      },
+    ]);
+  });
+
+  it("fails clearly when the list cannot be read, and can be turned off", () => {
+    assert.throws(
+      () => useV1Cards({ monacardV1File: "/nonexistent/monacard-v1.json" }),
+      /MB_MONACARD_V1=false/,
+    );
+    assert.equal(useV1Cards({ monacardV1File: null }).byAsset.size, 0);
+  });
+
+  it("the shipped list loads", () => {
+    const cards = V1Cards.load(DEFAULT_V1_FILE);
+    for (const c of cards.list) assert.ok(isCid(c.cid), c.asset);
   });
 });

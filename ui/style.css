@@ -430,3 +430,13 @@ td.asset-cell {
   object-fit: contain;
   border-radius: 2px;
 }
+.note {
+  border-left: 3px solid var(--warn);
+  background: var(--soft);
+  padding: 0.5rem 1rem;
+  margin: 1rem 0;
+}
+.note pre.desc {
+  white-space: pre-wrap;
+  word-break: break-all;
+}
