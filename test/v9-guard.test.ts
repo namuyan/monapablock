@@ -201,6 +201,9 @@ describe("isGuardExempt", () => {
       "/esplora/address/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/utxo",
       "/v2/bitcoin/transactions",
       "/v2/bitcoin/estimatesmartfee?conf_target=2",
+      "/v2",
+      "/v2/",
+      "/v2/addresses/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/compose/send?destination=M1&asset=MONA&quantity=1",
     ]) {
       assert.equal(isGuardExempt(p), true, p);
     }
@@ -211,14 +214,18 @@ describe("isGuardExempt", () => {
       "/api",
       "/api/",
       "/_api",
-      "/v2",
-      "/v2/",
       "/v2/blocks",
       "/v2/assets/XMP/balances",
       "/v2/bitcoin/../assets/XMP",
       "/v2/bitcoin/%2e%2e/assets/XMP",
       "/ipfs/../v2/assets",
       "/v2/bitcoinx",
+      "/v2/addresses/M1/compose/send?asset=XMP&quantity=1",
+      "/v2/addresses/M1/compose/send?asset=MONA&asset=XMP",
+      "/v2/addresses/M1/compose/send?asset=mona",
+      "/v2/addresses/M1/compose/send",
+      "/v2/addresses/M1/compose/issuance?asset=MONA",
+      "/v2/addresses/M1/compose/send/../order?asset=MONA",
     ]) {
       assert.equal(isGuardExempt(p), false, p);
     }
@@ -262,7 +269,7 @@ describe("v9 guard in serve", () => {
 
   it("answers 503 on the JSON-RPC and /v2 while it blocks", async () => {
     const t = api(BLOCKING);
-    const r = await rpc(t, "is_ready");
+    const r = await rpc(t, "get_normalized_balances", { addresses: ["M1"] });
     assert.equal(r.status, 503);
     const err = r.body.error as Record<string, unknown>;
     assert.match(String(err.message), /v9 reference check/);
@@ -282,6 +289,18 @@ describe("v9 guard in serve", () => {
     assert.equal(pre.statusCode, 204);
     const root = await t.app.inject({ method: "GET", url: "/" });
     assert.match(root.body, /台帳が v9 と違う。台帳を使う API を止めています/);
+  });
+
+  it("keeps the Monacoin-only JSON-RPC methods working while it blocks", async () => {
+    const t = api(BLOCKING);
+    const ok = await rpc(t, "is_ready");
+    assert.notEqual(ok.status, 503);
+    const fee = await rpc(t, "get_optimal_fee_per_kb");
+    assert.notEqual(fee.status, 503);
+    const ledger = await rpc(t, "get_normalized_balances", { addresses: ["M1"] });
+    assert.equal(ledger.status, 503);
+    const v2 = await t.app.inject({ method: "GET", url: "/v2/" });
+    assert.notEqual(v2.statusCode, 503);
   });
 
   it("puts the reason in the status JSON (GET /api: 503)", async () => {

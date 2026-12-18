@@ -21,7 +21,7 @@ import { thumbHandler } from "./thumbs.ts";
 import { registerUi } from "./ui.ts";
 import { registerUpload } from "./upload.ts";
 import { UpstreamError } from "./upstreams.ts";
-import { isGuardExempt, publicGuardState } from "./v9-guard.ts";
+import { guardExemptMethod, isGuardExempt, publicGuardState } from "./v9-guard.ts";
 
 /** counterblock's CORS headers (lib/processor/api.py _set_cors_headers). */
 const CORS_METHODS = "GET, POST, OPTIONS";
@@ -227,7 +227,8 @@ function rateLimitHook(ctx: ApiContext) {
 /**
  * v9 reference check (MB_V9_URL): while it blocks, every path except the ones that do not read
  * the ledger (isGuardExempt) answers 503. The status JSON (GET on MB_RPC_PATHS) answers itself,
- * with the reason.
+ * with the reason; on the JSON-RPC (POST on MB_RPC_PATHS) the Monacoin-only methods
+ * (GUARD_EXEMPT_METHODS) still work.
  */
 function v9GuardHook(ctx: ApiContext) {
   const rpcPaths = new Set(ctx.config.rpcPaths);
@@ -237,6 +238,14 @@ function v9GuardHook(ctx: ApiContext) {
     const pathname = req.url.split("?")[0] ?? req.url;
     const rpc = rpcPaths.has(pathname);
     if (rpc && req.method === "GET") return;
+    if (
+      rpc &&
+      req.method === "POST" &&
+      typeof req.body === "string" &&
+      guardExemptMethod(req.body)
+    ) {
+      return;
+    }
     cors(ctx, reply);
     reply.header("retry-after", 60);
     reply.header("x-monapablock-v9-guard", s.status);
@@ -310,7 +319,8 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
     });
   }
   app.addHook("onRequest", rateLimitHook(ctx));
-  if (ctx.v9Guard) app.addHook("onRequest", v9GuardHook(ctx));
+  // preHandler: the JSON-RPC body is parsed by then (Monacoin-only methods pass)
+  if (ctx.v9Guard) app.addHook("preHandler", v9GuardHook(ctx));
   // an API and its demo pages: nothing here is for search engines (mainnet included)
   app.addHook("onSend", async (_req, reply, payload) => {
     reply.header("X-Robots-Tag", "noindex, nofollow");

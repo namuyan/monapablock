@@ -77,7 +77,10 @@ API を止めるのは次のときです。
 
 止めている間は、JSON-RPC が HTTP 503 と `{"jsonrpc":"2.0","error":{"code":-32000,"message":"Stopped by the v9 reference check: …","data":{"v9_guard":{…}}},"id":null}`、`/v2/*` などは HTTP 503 と `{"error":"Stopped by the v9 reference check: …","v9_guard":{…}}` を返します（`retry-after: 60`、`x-monapablock-v9-guard: <status>`）。状態 JSON は 503 で、`ERROR` が `v9_reference_<status>` です。
 
-台帳を読まない次のパスは止めません: `/`・`/robots.txt`・`/ui/`・`/healthz`・`/ipfs/`・`/thumb/`・`/api/upload_image`・`/esplora/*`・`/v2/bitcoin/*`（Monacoin のチェーンのデータだけ）、`OPTIONS`。
+台帳を読まない次のものは止めません。止めている間も、ウォレットは MONA だけの送受金を続けられます。
+
+- パス: `/`・`/robots.txt`・`/ui/`・`/healthz`・`/ipfs/`・`/thumb/`・`/api/upload_image`・`/esplora/*`・`/v2/bitcoin/*`（Monacoin のチェーンのデータだけ）・`/v2/`（core の情報）・`asset=MONA` の `/v2/addresses/<address>/compose/send`（MONA だけの送金の組み立て）、`OPTIONS`。パスは正規化してから判定します。
+- JSON-RPC のメソッド: `is_ready`・`get_chain_block_height`・`get_chain_address_info`・`get_chain_txns_status`・`get_optimal_fee_per_kb`・`get_pubkey_for_address`・`get_script_pub_key`・`get_insight_block_info`・`broadcast_tx`（Monacoin Core・addrindex・core の `/v2/bitcoin/*` だけを読む）。
 
 `v9_guard` の中身: `status`（`checking`・`ok`・`lagging`・`unreachable`・`mismatch`）、`blocking`、`reason`、`v9_height`・`v11_height`、`matched_height`（一致を確かめた最後のブロック）、`last_match_at`・`since`・`checked_at`（UNIX 秒）、`mismatch`（違ったブロックと両方のハッシュ）。
 

@@ -75,21 +75,31 @@ export function isGuardMessage(m: unknown): m is GuardMessage {
 /** v9 a few blocks behind v11 is normal (each side parses a new block when it sees it). */
 export const LAG_TOLERANCE_BLOCKS = 3;
 
+/** API v2: composing a send of MONA only builds a Monacoin transaction (no ledger is read). */
+const MONA_SEND_COMPOSE = /^\/v2\/addresses\/[^/]+\/compose\/send$/;
+
 /**
  * Paths the guard leaves alone: they do not read the Monaparty ledger (static pages, IPFS
  * contents and thumbnails, the image upload, health, Esplora and core's /v2/bitcoin/* which are
- * Monacoin chain data only). The path is normalized first ("/v2/bitcoin/../assets" is /v2/assets).
+ * Monacoin chain data only, core's /v2/ info, and composing a send of MONA). So a wallet can still
+ * send and receive MONA while the ledger APIs are stopped. The path is normalized first
+ * ("/v2/bitcoin/../assets" is /v2/assets).
  */
 export function isGuardExempt(url: string): boolean {
-  let p: string;
+  let u: URL;
   try {
-    p = new URL(url, "http://localhost").pathname;
+    u = new URL(url, "http://localhost");
   } catch {
     return false;
   }
-  p = p.replace(/\/+$/, "") || "/";
+  const p = u.pathname.replace(/\/+$/, "") || "/";
+  if (MONA_SEND_COMPOSE.test(p)) {
+    const asset = u.searchParams.getAll("asset");
+    return asset.length === 1 && asset[0] === "MONA";
+  }
   return (
     p === "/" ||
+    p === "/v2" ||
     p === "/robots.txt" ||
     p === "/healthz" ||
     p === UPLOAD_PATH ||
@@ -101,6 +111,32 @@ export function isGuardExempt(url: string): boolean {
     p === "/v2/bitcoin" ||
     p.startsWith("/v2/bitcoin/")
   );
+}
+
+/**
+ * counterblock JSON-RPC methods that read only Monacoin (Monacoin Core, addrindex, core's
+ * /v2/bitcoin/*): they keep working while the guard blocks.
+ */
+export const GUARD_EXEMPT_METHODS: ReadonlySet<string> = new Set([
+  "is_ready",
+  "get_chain_block_height",
+  "get_chain_address_info",
+  "get_chain_txns_status",
+  "get_optimal_fee_per_kb",
+  "get_pubkey_for_address",
+  "get_script_pub_key",
+  "get_insight_block_info",
+  "broadcast_tx",
+]);
+
+/** The method of a JSON-RPC body when the guard lets it through, else null. */
+export function guardExemptMethod(rawBody: string): string | null {
+  try {
+    const m = (JSON.parse(rawBody) as { method?: unknown } | null)?.method;
+    return typeof m === "string" && GUARD_EXEMPT_METHODS.has(m) ? m : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The state as the API shows it (snake_case, seconds). */
