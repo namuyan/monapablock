@@ -59,6 +59,28 @@ monapablock が外に出す API の一覧です。counterblock（Monaparty v9）
 
 core が一時的に答えないときは、最後に取れた状態を `MB_CORE_STALE_MS`（既定 60 秒）だけ使い続け、その間は手元で答えられるメソッドを 525 にしません。
 
+### 1-4. v9 との照合（`MB_V9_URL`）
+
+移行期間中は Monaparty v9 を参照実装とし、v11 の台帳が v9 と違ったら v11 側の誤りとみなします。`MB_V9_URL` に v9 の counterblock の JSON-RPC（例 `https://monapa.electrum-mona.org/_api`）を設定すると、`serve` が `MB_V9_INTERVAL_MS`（既定 90 秒）ごとに直近 `MB_V9_DEPTH`（既定 10）ブロックの `ledger_hash`・`txlist_hash` を比べます。未設定なら照合しません。
+
+- v9 へは 1 回に 2 リクエスト（`proxy_to_counterpartyd` の `get_running_info` と `get_blocks`）。ワーカーが複数でも照合は 1 か所（親プロセス）で行います。
+- 比べるのは両方で `block_hash` が同じブロックだけです。違うときは再編成の途中とみなして待ち、毎回直近のブロックを取り直すので、入れ替わったブロックも比べ直されます。
+- 台帳のハッシュは前のブロックのハッシュを含むため、一度違うと直して reparse するまで以降のブロックもずっと違います。違いは 2 回続けて見えたら確定し（キャッシュや再編成による 1 回だけの食い違いを除く）、一致に戻れば自動で解除します。
+
+API を止めるのは次のときです。
+
+| 状態（`status`） | いつ止めるか                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `mismatch`       | 同じブロックで `ledger_hash` か `txlist_hash` が違う（2 回続けて）。v9 が落ちても解除しない                         |
+| `unreachable`    | v9 が答えない・エラーを返す状態が `MB_V9_ERROR_GRACE_MIN`（既定 60 分）続いた                                       |
+| `lagging`        | v9 が 3 ブロックより多く遅れている、または比べられるブロックが無い状態が `MB_V9_LAG_GRACE_MIN`（既定 240 分）続いた |
+
+止めている間は、JSON-RPC が HTTP 503 と `{"jsonrpc":"2.0","error":{"code":-32000,"message":"Stopped by the v9 reference check: …","data":{"v9_guard":{…}}},"id":null}`、`/v2/*` などは HTTP 503 と `{"error":"Stopped by the v9 reference check: …","v9_guard":{…}}` を返します（`retry-after: 60`、`x-monapablock-v9-guard: <status>`）。状態 JSON は 503 で、`ERROR` が `v9_reference_<status>` です。
+
+台帳を読まない次のパスは止めません: `/`・`/robots.txt`・`/ui/`・`/healthz`・`/ipfs/`・`/thumb/`・`/api/upload_image`・`/esplora/*`・`/v2/bitcoin/*`（Monacoin のチェーンのデータだけ）、`OPTIONS`。
+
+`v9_guard` の中身: `status`（`checking`・`ok`・`lagging`・`unreachable`・`mismatch`）、`blocking`、`reason`、`v9_height`・`v11_height`、`matched_height`（一致を確かめた最後のブロック）、`last_match_at`・`since`・`checked_at`（UNIX 秒）、`mismatch`（違ったブロックと両方のハッシュ）。
+
 ## 2. JSON-RPC（`POST /api`）
 
 ### 2-1. 作法
@@ -487,20 +509,21 @@ message_index（core の event_index）を指定してメッセージを取る
 
 counterblock の `GET /_api` と同じキーです。
 
-| キー                                                          | 内容                                                    |
-| ------------------------------------------------------------- | ------------------------------------------------------- |
-| `counterparty-server`                                         | core が直前の確認に答えたか（`OK`／`NOT OK`）           |
-| `counterparty-server_ver`                                     | core の版                                               |
-| `counterparty-server_last_block`                              | core の `/v2/blocks/last`                               |
-| `counterparty-server_last_message_index`                      | core の最後の event_index                               |
-| `counterparty-server_caught_up`                               | core が追いついているか                                 |
-| `counterblock`・`counterblock_ver`                            | `OK`・`monapablock <版>`                                |
-| `counterblock_last_message_index`                             | monapablock が取り込んだ最後の event_index              |
-| `counterblock_caught_up`                                      | monapablock が追いついているか                          |
-| `counterblock_cur_block`・`counterblock_last_processed_block` | 取り込んだ最後のブロック（`block_hash`・`block_index`） |
-| `*_check_elapsed`                                             | 確認にかかった秒                                        |
+| キー                                                          | 内容                                                     |
+| ------------------------------------------------------------- | -------------------------------------------------------- |
+| `counterparty-server`                                         | core が直前の確認に答えたか（`OK`／`NOT OK`）            |
+| `counterparty-server_ver`                                     | core の版                                                |
+| `counterparty-server_last_block`                              | core の `/v2/blocks/last`                                |
+| `counterparty-server_last_message_index`                      | core の最後の event_index                                |
+| `counterparty-server_caught_up`                               | core が追いついているか                                  |
+| `counterblock`・`counterblock_ver`                            | `OK`・`monapablock <版>`                                 |
+| `counterblock_last_message_index`                             | monapablock が取り込んだ最後の event_index               |
+| `counterblock_caught_up`                                      | monapablock が追いついているか                           |
+| `counterblock_cur_block`・`counterblock_last_processed_block` | 取り込んだ最後のブロック（`block_hash`・`block_index`）  |
+| `*_check_elapsed`                                             | 確認にかかった秒                                         |
+| `v9_guard`                                                    | v9 との照合の状態（`MB_V9_URL` を設定したときだけ。1-4） |
 
-HTTP は正常なら 200、core に届かなければ 500（`ERROR` キー付き）、追いついていなければ 510・511（counterblock と同じ）。
+HTTP は正常なら 200、core に届かなければ 500（`ERROR` キー付き）、追いついていなければ 510・511（counterblock と同じ）。v9 との照合で止めているときは 503（`ERROR` は `v9_reference_<status>`。1-4）。
 
 `GET /healthz` は追いついていれば `Healthy`（200）、そうでなければ `Unhealthy`（503）。
 

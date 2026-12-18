@@ -148,7 +148,8 @@ ingress:
 ## 9. 監視
 
 - `GET /healthz`: 追いついていれば `Healthy`（200）、そうでなければ 503。
-- `GET /api`: counterblock と同じ状態 JSON（API.md の 3 章）。
+- `GET /api`: counterblock と同じ状態 JSON（API.md の 3 章）。`MB_V9_URL` を設定していれば `v9_guard` に v9 との照合の状態が入り、止めている間は 503（API.md の 1-4）。`/healthz` は照合の結果では変わりません。
+- v9 との照合のログ（名前 `v9-guard`）: 一致に戻ると `v9 guard: v9 and v11 match`、遅れ・届かないと `v9 guard: lagging`／`unreachable`、API を止めると `v9 guard: ledger APIs stopped`（error）。
 - `node src/cli.ts status`: 取り込んだ高さ（`index`・`addrindex`）。
 - ログ: `index` は同期中 `indexing`、先端で `status`。core が答えないと `core check failed; using its last answer for a while`、戻ると `core answers again`（その間 `MB_CORE_STALE_MS` を過ぎると JSON-RPC が 525）。
 

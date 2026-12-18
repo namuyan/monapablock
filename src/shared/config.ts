@@ -166,6 +166,22 @@ export interface Config {
   uiBrowse: boolean;
   /** Quote assets offered by the UI's market list ("all" is the union of them). */
   uiMarketQuotes: string[];
+
+  /**
+   * counterblock JSON-RPC of a Monaparty v9 node (e.g. https://monapa.electrum-mona.org/_api).
+   * When set, `serve` compares the newest blocks' ledger_hash and txlist_hash with it and the
+   * ledger APIs answer 503 while they differ or while v9 cannot be checked (src/api/v9-guard.ts).
+   * null (the default): no check.
+   */
+  v9Url: string | null;
+  /** How often the v9 check runs. */
+  v9IntervalMs: number;
+  /** Newest blocks compared on each check (one get_blocks request, at most 249). */
+  v9Depth: number;
+  /** v9 failing to answer (errors, down) for this long stops the ledger APIs. */
+  v9ErrorGraceMs: number;
+  /** v9 behind v11 (or no block to compare) for this long stops the ledger APIs. */
+  v9LagGraceMs: number;
 }
 
 // mainnet 4130 and testnet4 14130 avoid counterblock (v9: 4100, 14100); regtest avoids 24100,
@@ -240,6 +256,14 @@ function uiBase(env: Env, key: string, fallback: string | null): string | null {
     throw new Error(`${key} must be an http(s) URL or a path: ${v}`);
   }
   return v.endsWith("/") ? v : `${v}/`;
+}
+
+/** MB_V9_URL: an http(s) URL kept as given (counterblock may need its trailing slash). */
+function v9Url(env: Env): string | null {
+  const v = env.MB_V9_URL?.trim();
+  if (v === undefined || v === "") return null;
+  if (!/^https?:\/\/[^\s]+$/.test(v)) throw new Error(`MB_V9_URL must be an http(s) URL: ${v}`);
+  return v;
 }
 
 /** MB_CORS_ALLOW_ORIGIN: unset gives "*", "none" sends no CORS headers. */
@@ -339,6 +363,11 @@ export function loadConfig(env: Env = process.env): Config {
     uiIpfsGateway: uiBase(env, "MB_UI_IPFS_GATEWAY", ipfsProxy ? "/ipfs/" : null),
     uiBrowse: bool(env, "MB_UI_BROWSE", false),
     uiMarketQuotes: list(env, "MB_UI_MARKET_QUOTES", ["XMP", "MPYEN", "MONANA"]),
+    v9Url: v9Url(env),
+    v9IntervalMs: Math.max(10_000, int(env, "MB_V9_INTERVAL_MS", 90_000)),
+    v9Depth: Math.min(249, Math.max(1, int(env, "MB_V9_DEPTH", 10))),
+    v9ErrorGraceMs: Math.max(1, int(env, "MB_V9_ERROR_GRACE_MIN", 60)) * 60_000,
+    v9LagGraceMs: Math.max(1, int(env, "MB_V9_LAG_GRACE_MIN", 240)) * 60_000,
   };
 }
 
@@ -351,5 +380,6 @@ export function redactConfig(config: Config): Config {
     coreUrl: mask(config.coreUrl) ?? "",
     coreRpcUrl: mask(config.coreRpcUrl),
     ipfsApiUrl: mask(config.ipfsApiUrl),
+    v9Url: mask(config.v9Url),
   };
 }

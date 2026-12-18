@@ -8,6 +8,7 @@ import { IndexDbHandle } from "./index-db.ts";
 import { BytesLru } from "./ipfs-proxy.ts";
 import { RateLimiter, ResponseCache } from "./protect.ts";
 import { JsonRpcClient, limitedFetch } from "./upstreams.ts";
+import { GuardView } from "./v9-guard.ts";
 
 export interface StateSnapshot {
   /** Last block indexed by monapablock. */
@@ -225,6 +226,8 @@ export interface ApiContext {
   thumbCache: BytesLru;
   /** fetch for the IPFS node's API. */
   ipfsFetch: typeof fetch;
+  /** State of the v9 reference check (MB_V9_URL), or null when it is off. */
+  v9Guard: GuardView | null;
   version: string;
 }
 
@@ -308,6 +311,7 @@ export function createContext(
     ),
     thumbCache: new BytesLru(config.thumbCacheBytes),
     ipfsFetch: base,
+    v9Guard: config.v9Url ? new GuardView() : null,
     version,
   };
 }

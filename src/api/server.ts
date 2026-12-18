@@ -21,6 +21,7 @@ import { thumbHandler } from "./thumbs.ts";
 import { registerUi } from "./ui.ts";
 import { registerUpload } from "./upload.ts";
 import { UpstreamError } from "./upstreams.ts";
+import { isGuardExempt, publicGuardState } from "./v9-guard.ts";
 
 /** counterblock's CORS headers (lib/processor/api.py _set_cors_headers). */
 const CORS_METHODS = "GET, POST, OPTIONS";
@@ -98,8 +99,13 @@ async function statusJson(ctx: ApiContext) {
       block_index: tip?.block_index ?? "??",
     },
   };
+  const guard = ctx.v9Guard?.get() ?? null;
+  if (ctx.v9Guard) result.v9_guard = guard === null ? null : publicGuardState(guard);
   let status = 200;
-  if (!coreOk) {
+  if (guard?.blocking) {
+    status = 503;
+    result.ERROR = `v9_reference_${guard.status}`;
+  } else if (!coreOk) {
     status = 500;
     result.ERROR = "counterparty-server_api_contact_error";
   } else if (!result["counterparty-server_caught_up"]) {
@@ -218,6 +224,35 @@ function rateLimitHook(ctx: ApiContext) {
   };
 }
 
+/**
+ * v9 reference check (MB_V9_URL): while it blocks, every path except the ones that do not read
+ * the ledger (isGuardExempt) answers 503. The status JSON (GET on MB_RPC_PATHS) answers itself,
+ * with the reason.
+ */
+function v9GuardHook(ctx: ApiContext) {
+  const rpcPaths = new Set(ctx.config.rpcPaths);
+  return async (req: FastifyRequest, reply: FastifyReply) => {
+    const s = ctx.v9Guard?.blocking();
+    if (!s || req.method === "OPTIONS" || isGuardExempt(req.url)) return;
+    const pathname = req.url.split("?")[0] ?? req.url;
+    const rpc = rpcPaths.has(pathname);
+    if (rpc && req.method === "GET") return;
+    cors(ctx, reply);
+    reply.header("retry-after", 60);
+    reply.header("x-monapablock-v9-guard", s.status);
+    const message = `Stopped by the v9 reference check: ${s.reason ?? s.status}`;
+    const detail = publicGuardState(s);
+    if (rpc) {
+      return json(reply, 503, {
+        jsonrpc: "2.0",
+        error: { code: -32000, message, data: { v9_guard: detail } },
+        id: null,
+      });
+    }
+    return json(reply, 503, { error: message, v9_guard: detail });
+  };
+}
+
 async function esploraHandler(
   ctx: ApiContext,
   reply: FastifyReply,
@@ -275,6 +310,7 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
     });
   }
   app.addHook("onRequest", rateLimitHook(ctx));
+  if (ctx.v9Guard) app.addHook("onRequest", v9GuardHook(ctx));
   // an API and its demo pages: nothing here is for search engines (mainnet included)
   app.addHook("onSend", async (_req, reply, payload) => {
     reply.header("X-Robots-Tag", "noindex, nofollow");

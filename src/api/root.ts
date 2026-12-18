@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ApiContext } from "./context.ts";
+import type { GuardState } from "./v9-guard.ts";
 
 /**
  * GET /: a plain HTML page (no script) listing this server's APIs and features, whether each is
@@ -119,6 +120,26 @@ const ESC: Record<string, string> = {
 };
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ESC[ch] ?? ch);
 
+const GUARD_TEXT: Record<GuardState["status"], string> = {
+  checking: "確認待ち",
+  ok: "一致",
+  lagging: "v9 が遅れている",
+  unreachable: "v9 に届かない",
+  mismatch: "台帳が v9 と違う",
+};
+
+/** The v9 reference check (MB_V9_URL) in one paragraph, or "" when it is off. */
+export function guardHtml(ctx: ApiContext): string {
+  if (!ctx.v9Guard) return "";
+  const s = ctx.v9Guard.get();
+  if (!s) return '<p>v9 との台帳の照合: 有効（<span class="off">確認待ち</span>）</p>';
+  const cls = s.status === "ok" ? "on" : "off";
+  const stopped = s.blocking ? "。台帳を使う API を止めています" : "";
+  const matched =
+    s.matchedHeight === null ? "" : `（一致を確かめた最後のブロック ${s.matchedHeight}）`;
+  return `<p>v9 との台帳の照合: 有効（<span class="${cls}">${GUARD_TEXT[s.status]}${stopped}</span>）${matched}</p>`;
+}
+
 export function rootHtml(ctx: ApiContext): string {
   const rows = features(ctx)
     .map((f) => {
@@ -158,6 +179,7 @@ td:last-child { white-space: nowrap; }
 ${rows}
 </tbody>
 </table>
+${guardHtml(ctx)}
 <p class="muted">CORS が「なし」のものは、他のサイトのスクリプトからは読めません（サーバー間や同じサイトからは使えます）。</p>
 <p class="muted">ソースコード: <a href="https://github.com/namuyan/monapablock">github.com/namuyan/monapablock</a>（MIT）</p>
 </body>

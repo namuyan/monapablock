@@ -201,7 +201,21 @@ async function serveWorker(): Promise<number> {
   const { buildServer } = await import("./api/server.ts");
   const ctx = createContext(config, log, version());
   const app = buildServer(ctx);
+  // v9 reference check: the cluster primary runs it and sends the state; a single process runs it
+  let guard: { stop(): void } | null = null;
+  const view = ctx.v9Guard;
+  if (view) {
+    const { isGuardMessage, startV9Guard } = await import("./api/v9-guard.ts");
+    if (cluster.isWorker) {
+      process.on("message", (m) => {
+        if (isGuardMessage(m)) view.set(m.state);
+      });
+    } else {
+      guard = startV9Guard(config, createLogger(config.logLevel, "v9-guard"), (s) => view.set(s));
+    }
+  }
   const stop = async () => {
+    guard?.stop();
     await app.close();
     ctx.indexDb.close();
     ctx.addr.close();
@@ -235,6 +249,19 @@ async function serve(): Promise<number> {
     `starting ${config.workers} workers on http://${config.host}:${config.port}`,
   );
   let stopping = false;
+  let guard: { stop(): void } | null = null;
+  if (config.v9Url) {
+    const { GUARD_MESSAGE, startV9Guard } = await import("./api/v9-guard.ts");
+    let last: import("./api/v9-guard.ts").GuardState | null = null;
+    const send = (w: import("node:cluster").Worker | undefined) => {
+      if (last && w?.isConnected()) w.send({ type: GUARD_MESSAGE, state: last });
+    };
+    guard = startV9Guard(config, createLogger(config.logLevel, "v9-guard"), (s) => {
+      last = s;
+      for (const w of Object.values(cluster.workers ?? {})) send(w);
+    });
+    cluster.on("online", (w) => send(w));
+  }
   const fork = () => cluster.fork();
   for (let i = 0; i < config.workers; i++) fork();
   cluster.on("exit", (worker, code, signal) => {
@@ -244,6 +271,7 @@ async function serve(): Promise<number> {
   });
   const stop = () => {
     stopping = true;
+    guard?.stop();
     for (const w of Object.values(cluster.workers ?? {})) w?.kill("SIGTERM");
   };
   process.once("SIGINT", stop);

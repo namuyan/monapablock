@@ -1,0 +1,304 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  type GuardState,
+  isGuardExempt,
+  LAG_TOLERANCE_BLOCKS,
+  V9Checker,
+} from "../src/api/v9-guard.ts";
+import type { CoreClient } from "../src/core-client/client.ts";
+import { loadConfig } from "../src/shared/config.ts";
+import { createLogger } from "../src/shared/log.ts";
+import { coreRoot, on, rpc, testApi } from "./helpers/api.ts";
+
+const H = 4192524;
+const MIN = 60_000;
+
+interface Block {
+  block_index: number;
+  block_hash: string;
+  ledger_hash: string;
+  txlist_hash: string;
+}
+
+const hex = (tag: string, i: number) => `${tag}${i}`.padEnd(64, "0");
+const chain = (top: number, n = 20, tag = "") =>
+  Array.from({ length: n }, (_, k) => top - n + 1 + k).map((i) => ({
+    block_index: i,
+    block_hash: hex(`b${tag}`, i),
+    ledger_hash: hex("l", i),
+    txlist_hash: hex("t", i),
+  }));
+
+/** v11 (core) and v9 (counterblock) whose blocks and answers the test changes between checks. */
+function fixture() {
+  const w = {
+    v11: chain(H, 100),
+    v9: chain(H),
+    v9Down: false,
+    v11Down: false,
+    now: 1_000_000,
+    v9Calls: [] as string[],
+  };
+  const core = {
+    get: async (path: string, q: Record<string, unknown> = {}) => {
+      if (w.v11Down) throw new Error("core down");
+      const top = w.v11[w.v11.length - 1] as Block;
+      if (path === "/v2/blocks/last") return top;
+      const cursor = Number(q.cursor);
+      return w.v11
+        .filter((b) => b.block_index <= cursor)
+        .reverse()
+        .slice(0, Number(q.limit));
+    },
+  } as unknown as Pick<CoreClient, "get">;
+  const v9Fetch = (async (_url: unknown, init?: RequestInit) => {
+    const req = JSON.parse(String(init?.body));
+    w.v9Calls.push(req.params.method);
+    if (w.v9Down) throw new Error("connect ECONNREFUSED");
+    let result: unknown;
+    if (req.params.method === "get_running_info") {
+      result = { last_block: w.v9[w.v9.length - 1] ?? null };
+    } else {
+      const want = new Set<number>(req.params.params.block_indexes);
+      result = w.v9.filter((b) => want.has(b.block_index)).map((b) => ({ ...b, _messages: [] }));
+    }
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 0, result }), { status: 200 });
+  }) as typeof fetch;
+  const checker = new V9Checker({
+    v9Url: "https://v9.example/_api",
+    core,
+    depth: 10,
+    errorGraceMs: 60 * MIN,
+    lagGraceMs: 240 * MIN,
+    timeoutMs: 1000,
+    log: createLogger("silent", "test"),
+    fetch: v9Fetch,
+    now: () => w.now,
+  });
+  return { w, checker };
+}
+
+describe("V9Checker", () => {
+  it("is ok when the newest blocks match (two requests to v9)", async () => {
+    const { w, checker } = fixture();
+    assert.equal(checker.state().status, "checking");
+    const s = await checker.check();
+    assert.equal(s.status, "ok");
+    assert.equal(s.blocking, false);
+    assert.equal(s.matchedHeight, H);
+    assert.deepEqual(w.v9Calls, ["get_running_info", "get_blocks"]);
+  });
+
+  it("stops after a mismatch seen twice in a row, and lifts once the blocks match again", async () => {
+    const { w, checker } = fixture();
+    await checker.check();
+    const good = w.v9;
+    // chained hashes: from block H-2 on, every block differs
+    w.v9 = good.map((b) =>
+      b.block_index >= H - 2 ? { ...b, ledger_hash: hex("x", b.block_index) } : b,
+    );
+    let s = await checker.check();
+    assert.equal(s.blocking, false, "one mismatch may be a stale answer");
+    s = await checker.check();
+    assert.equal(s.status, "mismatch");
+    assert.equal(s.blocking, true);
+    assert.equal(s.mismatch?.block_index, H - 2);
+    assert.equal(s.mismatch?.v9.ledger_hash, hex("x", H - 2));
+    // v9 going away does not lift it
+    w.v9Down = true;
+    s = await checker.check();
+    assert.equal(s.status, "mismatch");
+    assert.equal(s.blocking, true);
+    // fixed and reparsed
+    w.v9Down = false;
+    w.v9 = good;
+    s = await checker.check();
+    assert.equal(s.status, "ok");
+    assert.equal(s.blocking, false);
+    assert.equal(s.mismatch, null);
+  });
+
+  it("stops when v9 does not answer for the error grace (60 min)", async () => {
+    const { w, checker } = fixture();
+    await checker.check();
+    w.v9Down = true;
+    let s = await checker.check();
+    assert.equal(s.status, "unreachable");
+    assert.equal(s.blocking, false);
+    assert.match(String(s.reason), /ECONNREFUSED/);
+    w.now += 59 * MIN;
+    assert.equal((await checker.check()).blocking, false);
+    w.now += 1 * MIN;
+    s = await checker.check();
+    assert.equal(s.blocking, true);
+    w.v9Down = false;
+    s = await checker.check();
+    assert.equal(s.status, "ok");
+    assert.equal(s.blocking, false);
+  });
+
+  it("stops when v9 stays behind for the lag grace (240 min), not for a few blocks", async () => {
+    const { w, checker } = fixture();
+    w.v9 = chain(H - LAG_TOLERANCE_BLOCKS);
+    assert.equal((await checker.check()).status, "ok");
+    w.v9 = chain(H - 50);
+    let s = await checker.check();
+    assert.equal(s.status, "lagging");
+    assert.equal(s.blocking, false);
+    assert.equal(s.lastMatchAt, w.now, "the blocks v9 has are still compared");
+    assert.equal(s.matchedHeight, H - LAG_TOLERANCE_BLOCKS, "the highest match is kept");
+    w.now += 240 * MIN;
+    s = await checker.check();
+    assert.equal(s.blocking, true);
+    assert.match(String(s.reason), /50 blocks behind/);
+  });
+
+  it("waits while the block hashes differ (reorganization), and compares the blocks again", async () => {
+    const { w, checker } = fixture();
+    w.v9 = chain(H, 20, "other");
+    let s = await checker.check();
+    assert.equal(s.status, "lagging");
+    assert.equal(s.blocking, false);
+    assert.match(String(s.reason), /different block hashes/);
+    // v9 followed the reorganization
+    w.v9 = chain(H);
+    s = await checker.check();
+    assert.equal(s.status, "ok");
+  });
+
+  it("does nothing while v11 itself is unavailable", async () => {
+    const { w, checker } = fixture();
+    const before = await checker.check();
+    w.v11Down = true;
+    w.v9Down = true;
+    w.now += 600 * MIN;
+    const after = await checker.check();
+    assert.equal(after, before);
+  });
+
+  it("compares up to v11's tip when v9 is ahead", async () => {
+    const { w, checker } = fixture();
+    w.v9 = chain(H + 2);
+    const s = await checker.check();
+    assert.equal(s.status, "ok");
+    assert.equal(s.matchedHeight, H);
+  });
+});
+
+describe("isGuardExempt", () => {
+  it("leaves the paths that do not read the ledger alone", () => {
+    for (const p of [
+      "/",
+      "/robots.txt",
+      "/healthz",
+      "/api/upload_image",
+      "/ui",
+      "/ui/",
+      "/ui/index.html",
+      "/ipfs/bafyabc",
+      "/thumb/bafyabc.webp",
+      "/esplora/address/MAmg6NDFNjQonXnQSzxD2VzfQWr6Z9VDGi/utxo",
+      "/v2/bitcoin/transactions",
+      "/v2/bitcoin/estimatesmartfee?conf_target=2",
+    ]) {
+      assert.equal(isGuardExempt(p), true, p);
+    }
+  });
+
+  it("guards the ledger APIs, also behind dot segments", () => {
+    for (const p of [
+      "/api",
+      "/api/",
+      "/_api",
+      "/v2",
+      "/v2/",
+      "/v2/blocks",
+      "/v2/assets/XMP/balances",
+      "/v2/bitcoin/../assets/XMP",
+      "/v2/bitcoin/%2e%2e/assets/XMP",
+      "/ipfs/../v2/assets",
+      "/v2/bitcoinx",
+    ]) {
+      assert.equal(isGuardExempt(p), false, p);
+    }
+  });
+});
+
+const BLOCKING: GuardState = {
+  status: "mismatch",
+  blocking: true,
+  reason: "the ledger of v11 differs from v9 at block 1",
+  v9Height: H,
+  v11Height: H,
+  matchedHeight: H - 3,
+  lastMatchAt: 1_000_000,
+  since: 1_000_000,
+  checkedAt: 1_000_000,
+  mismatch: null,
+};
+
+function api(state: GuardState | null) {
+  const t = testApi(
+    [
+      coreRoot(),
+      on("core", "/v2/blocks", { result: [] }),
+      on("core", "/v2/bitcoin/estimatesmartfee", { result: 1000 }),
+      on("core", "/v2/blocks/last", { result: { block_index: 1 } }),
+      on("core", "/v2/events", { result: [] }),
+    ],
+    { MB_V9_URL: "https://v9.example/_api" },
+  );
+  if (state) t.ctx.v9Guard?.set(state);
+  return t;
+}
+
+describe("v9 guard in serve", () => {
+  it("is off without MB_V9_URL", () => {
+    const t = testApi([coreRoot()]);
+    assert.equal(t.ctx.v9Guard, null);
+    assert.equal(loadConfig({}).v9Url, null);
+  });
+
+  it("answers 503 on the JSON-RPC and /v2 while it blocks", async () => {
+    const t = api(BLOCKING);
+    const r = await rpc(t, "is_ready");
+    assert.equal(r.status, 503);
+    const err = r.body.error as Record<string, unknown>;
+    assert.match(String(err.message), /v9 reference check/);
+    assert.equal(r.res.headers["x-monapablock-v9-guard"], "mismatch");
+    const v2 = await t.app.inject({ method: "GET", url: "/v2/blocks" });
+    assert.equal(v2.statusCode, 503);
+    assert.equal(JSON.parse(v2.body).v9_guard.status, "mismatch");
+  });
+
+  it("keeps the exempt paths working while it blocks", async () => {
+    const t = api(BLOCKING);
+    for (const url of ["/healthz", "/", "/robots.txt", "/v2/bitcoin/estimatesmartfee"]) {
+      const res = await t.app.inject({ method: "GET", url });
+      assert.notEqual(res.statusCode, 503, url);
+    }
+    const pre = await t.app.inject({ method: "OPTIONS", url: "/v2/blocks" });
+    assert.equal(pre.statusCode, 204);
+    const root = await t.app.inject({ method: "GET", url: "/" });
+    assert.match(root.body, /台帳が v9 と違う。台帳を使う API を止めています/);
+  });
+
+  it("puts the reason in the status JSON (GET /api: 503)", async () => {
+    const t = api(BLOCKING);
+    const res = await t.app.inject({ method: "GET", url: "/api/" });
+    assert.equal(res.statusCode, 503);
+    const body = JSON.parse(res.body);
+    assert.equal(body.ERROR, "v9_reference_mismatch");
+    assert.equal(body.v9_guard.matched_height, H - 3);
+  });
+
+  it("lets everything through while it does not block", async () => {
+    const t = api({ ...BLOCKING, status: "lagging", blocking: false });
+    assert.equal((await rpc(t, "is_ready")).status, 200);
+    const v2 = await t.app.inject({ method: "GET", url: "/v2/blocks" });
+    assert.equal(v2.statusCode, 200);
+    const res = await t.app.inject({ method: "GET", url: "/api/" });
+    assert.equal(JSON.parse(res.body).v9_guard.status, "lagging");
+  });
+});
