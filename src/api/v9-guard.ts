@@ -22,8 +22,9 @@ import { UPLOAD_PATH } from "./upload.ts";
  *   `depth` blocks again, so blocks replaced by a reorganization are compared again.
  * - The consensus hashes are chained (each includes the previous one), so once the ledgers
  *   differ every later block differs too, until the wrong side is fixed and reparsed. A mismatch
- *   counts after two checks in a row (a cache or a reorganization can give one stale answer),
- *   and the guard lifts by itself once the blocks match again.
+ *   counts once it is seen in MB_V9_MISMATCH_CHECKS (3) checks in a row over at least
+ *   MB_V9_MISMATCH_MIN (5) minutes (a public v9 node sometimes answers wrongly for a minute or
+ *   two), and the guard lifts by itself once the blocks match again.
  * - The check runs once (in the cluster primary, or in the only process) and its state is sent
  *   to the API workers.
  */
@@ -190,6 +191,10 @@ export interface CheckerOptions {
   depth: number;
   errorGraceMs: number;
   lagGraceMs: number;
+  /** A mismatch stops the APIs once seen in this many checks in a row (failed checks do not break the run)… */
+  mismatchChecks: number;
+  /** …that span at least this long. */
+  mismatchMinMs: number;
   timeoutMs: number;
   log: Logger;
   fetch?: typeof fetch;
@@ -204,8 +209,9 @@ export class V9Checker {
   private s: GuardState;
   private errorSince: number | null = null;
   private lagSince: number | null = null;
-  /** The previous successful check saw a mismatch. */
-  private mismatchSeen = false;
+  /** Checks in a row that saw a mismatch, and when the first of them ran. */
+  private mismatchRun = 0;
+  private mismatchSince: number | null = null;
 
   constructor(options: CheckerOptions) {
     this.o = options;
@@ -340,10 +346,17 @@ export class V9Checker {
     const heights = { v9Height: h9, v11Height: h11 };
 
     if (mismatch) {
-      const confirmed = this.mismatchSeen || this.s.status === "mismatch";
-      this.mismatchSeen = true;
+      this.mismatchRun++;
+      this.mismatchSince ??= now;
+      const confirmed =
+        this.s.status === "mismatch" ||
+        (this.mismatchRun >= this.o.mismatchChecks &&
+          now - this.mismatchSince >= this.o.mismatchMinMs);
       if (!confirmed) {
-        this.o.log.warn({ mismatch }, "v9 guard: hashes differ; checking again before stopping");
+        this.o.log.warn(
+          { mismatch, checks: this.mismatchRun },
+          "v9 guard: hashes differ; checking again before stopping",
+        );
         return this.update({ ...heights });
       }
       return this.update({
@@ -351,11 +364,12 @@ export class V9Checker {
         status: "mismatch",
         blocking: true,
         reason: `the ledger of v11 differs from v9 at block ${mismatch.block_index}`,
-        since: this.s.status === "mismatch" ? this.s.since : now,
+        since: this.s.status === "mismatch" ? this.s.since : this.mismatchSince,
         mismatch,
       });
     }
-    this.mismatchSeen = false;
+    this.mismatchRun = 0;
+    this.mismatchSince = null;
     const progress =
       matched === null
         ? {}
@@ -427,6 +441,8 @@ export function startV9Guard(
     depth: config.v9Depth,
     errorGraceMs: config.v9ErrorGraceMs,
     lagGraceMs: config.v9LagGraceMs,
+    mismatchChecks: config.v9MismatchChecks,
+    mismatchMinMs: config.v9MismatchMinMs,
     timeoutMs: config.upstreamTimeoutMs,
     log,
     fetch: options.fetch,

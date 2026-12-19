@@ -182,6 +182,10 @@ export interface Config {
   v9ErrorGraceMs: number;
   /** v9 behind v11 (or no block to compare) for this long stops the ledger APIs. */
   v9LagGraceMs: number;
+  /** A mismatch stops the ledger APIs once seen in this many checks in a row… */
+  v9MismatchChecks: number;
+  /** …spanning at least this long. */
+  v9MismatchMinMs: number;
 }
 
 // mainnet 4130 and testnet4 14130 avoid counterblock (v9: 4100, 14100); regtest avoids 24100,
@@ -368,6 +372,8 @@ export function loadConfig(env: Env = process.env): Config {
     v9Depth: Math.min(249, Math.max(1, int(env, "MB_V9_DEPTH", 10))),
     v9ErrorGraceMs: Math.max(1, int(env, "MB_V9_ERROR_GRACE_MIN", 60)) * 60_000,
     v9LagGraceMs: Math.max(1, int(env, "MB_V9_LAG_GRACE_MIN", 240)) * 60_000,
+    v9MismatchChecks: Math.max(1, int(env, "MB_V9_MISMATCH_CHECKS", 3)),
+    v9MismatchMinMs: Math.max(0, int(env, "MB_V9_MISMATCH_MIN", 5)) * 60_000,
   };
 }
 

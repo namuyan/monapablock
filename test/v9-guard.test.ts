@@ -71,6 +71,8 @@ function fixture() {
     depth: 10,
     errorGraceMs: 60 * MIN,
     lagGraceMs: 240 * MIN,
+    mismatchChecks: 3,
+    mismatchMinMs: 5 * MIN,
     timeoutMs: 1000,
     log: createLogger("silent", "test"),
     fetch: v9Fetch,
@@ -90,7 +92,7 @@ describe("V9Checker", () => {
     assert.deepEqual(w.v9Calls, ["get_running_info", "get_blocks"]);
   });
 
-  it("stops after a mismatch seen twice in a row, and lifts once the blocks match again", async () => {
+  it("stops after a mismatch seen in 3 checks over 5 min, and lifts once the blocks match again", async () => {
     const { w, checker } = fixture();
     await checker.check();
     const good = w.v9;
@@ -98,10 +100,20 @@ describe("V9Checker", () => {
     w.v9 = good.map((b) =>
       b.block_index >= H - 2 ? { ...b, ledger_hash: hex("x", b.block_index) } : b,
     );
-    let s = await checker.check();
-    assert.equal(s.blocking, false, "one mismatch may be a stale answer");
-    s = await checker.check();
-    assert.equal(s.status, "mismatch");
+    const step = async () => {
+      const s = await checker.check();
+      w.now += 1.5 * MIN; // MB_V9_INTERVAL_MS
+      return s;
+    };
+    assert.equal((await step()).blocking, false, "0 min, 1 check");
+    assert.equal((await step()).blocking, false, "1.5 min, 2 checks");
+    // a failed check does not break the run
+    w.v9Down = true;
+    assert.equal((await step()).blocking, false);
+    w.v9Down = false;
+    assert.equal((await step()).blocking, false, "4.5 min, 3 checks: not 5 min yet");
+    let s = await step();
+    assert.equal(s.status, "mismatch", "6 min, 4 checks");
     assert.equal(s.blocking, true);
     assert.equal(s.mismatch?.block_index, H - 2);
     assert.equal(s.mismatch?.v9.ledger_hash, hex("x", H - 2));
@@ -117,6 +129,23 @@ describe("V9Checker", () => {
     assert.equal(s.status, "ok");
     assert.equal(s.blocking, false);
     assert.equal(s.mismatch, null);
+  });
+
+  it("does not stop for wrong answers that last a minute or two", async () => {
+    const { w, checker } = fixture();
+    await checker.check();
+    const good = w.v9;
+    const bad = good.map((b) => ({ ...b, txlist_hash: hex("y", b.block_index) }));
+    for (let round = 0; round < 3; round++) {
+      w.v9 = bad;
+      assert.equal((await checker.check()).blocking, false);
+      w.now += 1.5 * MIN;
+      assert.equal((await checker.check()).blocking, false);
+      w.now += 1.5 * MIN;
+      w.v9 = good;
+      assert.equal((await checker.check()).status, "ok");
+      w.now += 1.5 * MIN;
+    }
   });
 
   it("stops when v9 does not answer for the error grace (60 min)", async () => {
