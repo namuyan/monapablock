@@ -7,9 +7,11 @@
 #   docker compose up -d --build
 #   docker compose logs -f index
 
+# Only `index` builds the image; the other two use it and never pull (three builds of the
+# same tag at once fail with "image ... already exists").
 x-monapablock: &monapablock
-  build: .
   image: monapablock:local
+  pull_policy: never
   network_mode: host
   init: true
   restart: unless-stopped
@@ -21,6 +23,7 @@ x-monapablock: &monapablock
 services:
   index:
     <<: *monapablock
+    build: .
     command: ["index"]
 
   addrindex:
