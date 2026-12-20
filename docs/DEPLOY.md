@@ -40,7 +40,7 @@ Monacoin Core ─ RPC ──────────────▶ monapablock 
 
 ```sh
 git clone https://github.com/namuyan/monapablock && cd monapablock
-npm ci --omit=dev
+npm ci --omit=dev --ignore-scripts   # ビルド済みのバイナリを使う（Python・コンパイラは不要）
 export MB_NETWORK=mainnet MB_BACKEND_RPC_URL=http://user:pass@127.0.0.1:9402
 node src/cli.ts config      # 設定の確認（パスワードは伏せて表示）
 node src/cli.ts index &     # それぞれ別の端末・サービスで

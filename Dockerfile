@@ -11,7 +11,11 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+# better-sqlite3 and sharp ship prebuilt binaries, but npm still runs `node-gyp rebuild` for
+# better-sqlite3 because it has a binding.gyp (the slim image has no Python or compiler).
+# No dependency needs an install script, so skip them and check that both load.
+RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force \
+ && node -e "new (require('better-sqlite3'))(':memory:').close(); require('sharp')"
 COPY src ./src
 COPY db ./db
 COPY ui ./ui
