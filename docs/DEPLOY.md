@@ -136,7 +136,7 @@ ingress:
   - `MB_TRUST_PROXY` を正しく設定する（アップロードの回数制限は 127.0.0.1 も数えるので、設定が無いと全員で 1 つの枠を使い切ります）。
   - アップロードはピン留めしません。kubo のガベージコレクション（`ipfs daemon --enable-gc` や定期的な `ipfs repo gc`）を使うと、カードに使われなかった画像が消えます。ただし、アップロードから取引の承認・ピン留め（5 分ごと）までの間に GC が走ると画像が消えるので、GC の間隔は 1 日以上にしてください。GC を使わない場合、使われなかった画像は残り続けます。
   - cloudflared・Caddy の本文の上限を 11 MB 以上にする（Cloudflare の無料プランは 100 MB まで）。
-- 縮小画像は `MB_DATA_DIR/thumbs.db`（SQLite）に入ります。未作成が多いとき（初回など）は `index` が子プロセス `thumbs-worker` で順に作り、それ以外は待ち時間に 1 枚ずつ作ります（ログ `thumbnails`）。`thumbs.db` は消しても作り直されます（monapablock.db の作り直しの影響は受けません）。
+- 縮小画像は `MB_DATA_DIR/thumbs.db`（SQLite）に入ります。未作成が多いとき（初回など）は `index` が子プロセス `thumbs-worker` で順に作り、それ以外は待ち時間に 1 枚ずつ作ります（ログ `thumbnails`）。kubo が止まっている間は待ち、戻れば次のブロックか 5 分以内に再開します。`thumbs.db` は消しても作り直されます（monapablock.db の作り直しの影響は受けません）。
 
 ## 8. serve のワーカーとメモリ
 

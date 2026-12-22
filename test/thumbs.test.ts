@@ -157,6 +157,68 @@ describe("thumbs: making", () => {
     assert.equal((await sharp(body(tdb, CID1)).metadata()).width, 210);
   });
 
+  it("keeps thumbnails due while the IPFS node is down, however long", async () => {
+    const tdb = openThumbDb(":memory:");
+    let now = 1_000_000_000_000;
+    const png = await cardPng(560, 800);
+    const node = kubo(new Map([CID1, CID2, CID3].map((c) => [c, png])));
+    let up = false;
+    const f = ((input: Parameters<typeof fetch>[0]) =>
+      up ? node.f(input) : Promise.reject(new TypeError("fetch failed"))) as typeof fetch;
+    const opts = { apiUrl: "http://kubo:5001", fetch: f, now: () => now, ...SIZE };
+    const maker = new ThumbMaker(setup(), tdb, opts);
+    maker.queue();
+    for (let i = 0; i < 20; i++) {
+      assert.equal(await maker.makeNext(), "unreachable");
+      now += 60 * 60 * 1000;
+    }
+    assert.deepEqual(maker.counts(), { ok: 0, due: 3, waiting: 0, invalid: 0 });
+    up = true;
+    for (let i = 0; i < 3; i++) assert.equal(await maker.makeNext(), "made");
+  });
+
+  it("a request that fails while the node answers is a failure of that CID only", async () => {
+    const tdb = openThumbDb(":memory:");
+    const png = await cardPng(560, 800);
+    const f = (async (input: Parameters<typeof fetch>[0]) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/v0/version") return Response.json({ Version: "0" });
+      if (url.searchParams.get("arg") === CID1) throw new TypeError("terminated");
+      return new Response(new Uint8Array(png));
+    }) as typeof fetch;
+    const maker = new ThumbMaker(setup(), tdb, { apiUrl: "http://k:5001", fetch: f, ...SIZE });
+    maker.queue();
+    assert.equal(await maker.makeNext(), "failed");
+    assert.equal(await maker.makeNext(), "made");
+    assert.equal(await maker.makeNext(), "made");
+    assert.deepEqual(maker.counts(), { ok: 2, due: 0, waiting: 1, invalid: 0 });
+  });
+
+  it("tries a waiting CID at once when the node has pinned it since", async () => {
+    const db = setup();
+    const tdb = openThumbDb(":memory:");
+    let now = 1_000_000_000_000;
+    const contents = new Map<string, Buffer>();
+    const node = kubo(contents);
+    const opts = { apiUrl: "http://kubo:5001", fetch: node.f, now: () => now, ...SIZE };
+    const maker = new ThumbMaker(db, tdb, opts);
+    maker.queue();
+    for (let i = 0; i < 3; i++) assert.equal(await maker.makeNext(), "failed");
+    // a long delay, as after many failures
+    tdb.prepare("UPDATE thumbs SET tries = 9, next_try_at = ?").run(now / 1000 + 86400);
+    const pin = db.prepare(
+      "INSERT INTO ipfs_pins (cid, kind, status, updated_at) VALUES (?, 'monacard', 'pinned', ?)",
+    );
+    pin.run(CID1, now / 1000 + 60);
+    pin.run(CID2, now / 1000 - 60); // pinned before the failure: no news
+    contents.set(CID1, await cardPng(560, 800));
+    now += 120_000;
+    maker.queue();
+    assert.deepEqual(maker.counts(), { ok: 0, due: 1, waiting: 2, invalid: 0 });
+    assert.equal(await maker.makeNext(), "made");
+    assert.equal(await maker.makeNext(), "none");
+  });
+
   it("the worker exits when nothing is due once the parent has caught up", async () => {
     const db = setup();
     const tdb = openThumbDb(":memory:");

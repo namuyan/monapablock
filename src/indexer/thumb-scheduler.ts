@@ -44,6 +44,7 @@ export class ThumbScheduler {
   private backlog = 0;
   private stopped = false;
   private broken = false;
+  private unreachable = false;
 
   constructor(
     main: Db,
@@ -116,8 +117,18 @@ export class ThumbScheduler {
     this.idle = maker
       .makeNext()
       .then((r) => {
+        if (r === "unreachable") {
+          // still due: tried again on the next recount (a new block, or 5 minutes)
+          this.backlog = 0;
+          if (!this.unreachable) {
+            this.log.warn("the IPFS node does not answer; thumbnails wait for it");
+          }
+          this.unreachable = true;
+          return;
+        }
         if (r === "none") this.backlog = 0;
         else {
+          this.unreachable = false;
           this.backlog--;
           this.log.debug({ result: r, left: this.backlog }, "thumbnail");
         }

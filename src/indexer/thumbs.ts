@@ -22,13 +22,16 @@ import type { Db } from "./db.ts";
  * (`thumbs-worker`) works through the backlog one image at a time; once `index` has caught up,
  * the worker finishes the backlog and exits, and new cards are made in the indexer's idle time,
  * one per poll. A CID the node does not hold yet is retried later (5 minutes doubling, up to a
- * day); content that is not a readable image is marked invalid and never retried. When the size
- * settings change, every thumbnail is made again.
+ * day), or as soon as the pin pass (ipfs-pin.ts) has got it. A node that does not answer is not a
+ * failure of the CID: nothing is recorded and it stays due. Content that is not a readable image
+ * is marked invalid and never retried. When the size settings change, every thumbnail is made
+ * again.
  */
 
 const RETRY_BASE_S = 5 * 60;
 const RETRY_MAX_S = 24 * 60 * 60;
 const CAT_TIMEOUT_MS = 60_000;
+const PROBE_TIMEOUT_MS = 10_000;
 /** Card images are under 10 MB; read a little more than that at most. */
 const MAX_INPUT_BYTES = 20 * 1024 * 1024;
 /** WebP qualities tried in order until the thumbnail is under the size cap. */
@@ -47,7 +50,8 @@ export interface ThumbOptions extends ThumbSize {
   now?: () => number;
 }
 
-export type MakeResult = "made" | "invalid" | "failed" | "none";
+/** "unreachable": the IPFS node does not answer; the thumbnail stays due. */
+export type MakeResult = "made" | "invalid" | "failed" | "unreachable" | "none";
 
 export interface ThumbCounts {
   ok: number;
@@ -67,6 +71,9 @@ export interface Encoded {
 
 /** Content that is not an image (or not one libvips reads): not retried. */
 export class InvalidImageError extends Error {}
+
+/** The IPFS node does not answer (stopped, restarting). */
+class UnreachableError extends Error {}
 
 type SharpFn = typeof import("sharp").default;
 let sharpPromise: Promise<SharpFn> | null = null;
@@ -197,7 +204,25 @@ export class ThumbMaker {
       const t = this.now();
       for (const cid of cids) added += insert.run(cid, t).changes;
     })();
+    this.releasePinned();
     return added;
+  }
+
+  /** Waiting CIDs the node has pinned since the last try are due now, whatever their delay. */
+  private releasePinned(): void {
+    const waiting = this.tdb
+      .prepare("SELECT cid, updated_at FROM thumbs WHERE status = 'pending' AND next_try_at > ?")
+      .all(this.now()) as { cid: string; updated_at: number }[];
+    if (waiting.length === 0) return;
+    const pinned = this.main.prepare(
+      "SELECT 1 FROM ipfs_pins WHERE cid = ? AND status = 'pinned' AND updated_at >= ?",
+    );
+    const release = this.tdb.prepare("UPDATE thumbs SET tries = 0, next_try_at = 0 WHERE cid = ?");
+    this.tdb.transaction(() => {
+      for (const r of waiting) {
+        if (pinned.get(r.cid, r.updated_at) !== undefined) release.run(r.cid);
+      }
+    })();
   }
 
   counts(): ThumbCounts {
@@ -240,6 +265,7 @@ export class ThumbMaker {
       })();
       return "made";
     } catch (err) {
+      if (err instanceof UnreachableError) return "unreachable";
       const message = (err as Error).message.slice(0, 300);
       if (err instanceof InvalidImageError) {
         this.tdb.transaction(() => {
@@ -266,19 +292,34 @@ export class ThumbMaker {
     }
   }
 
-  private async cat(cid: string): Promise<Buffer> {
-    const q = new URLSearchParams({
-      arg: cid,
-      offline: "true",
-      length: String(MAX_INPUT_BYTES + 1),
-    });
+  /** Whether the IPFS node answers at all (any HTTP response counts). */
+  private async nodeAnswers(): Promise<boolean> {
     const f = this.opts.fetch ?? fetch;
-    const res = await f(`${this.opts.apiUrl.replace(/\/+$/, "")}/api/v0/cat?${q}`, {
-      method: "POST",
-      signal: AbortSignal.timeout(CAT_TIMEOUT_MS),
-    });
+    try {
+      const res = await f(`${this.opts.apiUrl.replace(/\/+$/, "")}/api/v0/version`, {
+        method: "POST",
+        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      });
+      await res.arrayBuffer();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Read a CID; no answer or a broken one is the node's fault only if the node is down. */
+  private async cat(cid: string): Promise<Buffer> {
+    let res: Response;
+    let body: Buffer;
+    try {
+      res = await this.request(cid);
+      body = Buffer.from(await res.arrayBuffer());
+    } catch (e) {
+      if (!(await this.nodeAnswers())) throw new UnreachableError((e as Error).message);
+      throw e;
+    }
     if (!res.ok) {
-      const text = (await res.text()).slice(0, 300);
+      const text = body.toString("utf8").slice(0, 300);
       let message = text;
       try {
         message = String((JSON.parse(text) as { Message?: unknown }).Message ?? text);
@@ -288,11 +329,23 @@ export class ThumbMaker {
       if (/is a directory/i.test(message)) throw new InvalidImageError("a directory, not a file");
       throw new Error(`cat returned ${res.status}: ${message}`);
     }
-    const body = Buffer.from(await res.arrayBuffer());
     if (body.length > MAX_INPUT_BYTES) {
       throw new InvalidImageError(`larger than ${MAX_INPUT_BYTES} bytes`);
     }
     return body;
+  }
+
+  private request(cid: string): Promise<Response> {
+    const q = new URLSearchParams({
+      arg: cid,
+      offline: "true",
+      length: String(MAX_INPUT_BYTES + 1),
+    });
+    const f = this.opts.fetch ?? fetch;
+    return f(`${this.opts.apiUrl.replace(/\/+$/, "")}/api/v0/cat?${q}`, {
+      method: "POST",
+      signal: AbortSignal.timeout(CAT_TIMEOUT_MS),
+    });
   }
 }
 
@@ -317,6 +370,7 @@ export async function runThumbWorker(
   const done = { made: 0, invalid: 0, failed: 0 };
   let reported = Date.now();
   let queued = Date.now();
+  let unreachable = false;
   const progress = (msg: string) => {
     const minutes = Math.max(1 / 60, (Date.now() - reported) / 60_000);
     log.info(
@@ -340,6 +394,13 @@ export async function runThumbWorker(
       }
       continue;
     }
+    if (r === "unreachable") {
+      if (!unreachable) log.warn("the IPFS node does not answer; thumbnails wait for it");
+      unreachable = true;
+      await sleep(idleSleepMs, undefined, { signal }).catch(() => {});
+      continue;
+    }
+    unreachable = false;
     done[r]++;
     if (Date.now() - reported >= progressMs) progress("thumbnails");
   }
