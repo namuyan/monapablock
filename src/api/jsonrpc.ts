@@ -1,5 +1,6 @@
 import { type Json, parseJson, RawJson, stringifyJson } from "../shared/json.ts";
 import { type ApiContext, isCaughtUp } from "./context.ts";
+import { redactText } from "./redact.ts";
 
 /**
  * counterblock-compatible JSON-RPC 2.0 (counterblock lib/processor/api.py handle_post
@@ -72,7 +73,7 @@ export function indexUnavailable(ctx: ApiContext): RpcResponse | null {
     status: 503,
     body: {
       message: "Server error",
-      data: `index is not available: ${ctx.indexDb.lastError ?? "unknown"}`,
+      data: redactText(`index is not available: ${ctx.indexDb.lastError ?? "unknown"}`, ctx.config),
       code: -32000,
     },
   };
@@ -155,9 +156,13 @@ export async function handleRpc(
     const result = await def.fn(params, ctx, req);
     return { status: 200, body: { jsonrpc: "2.0", result: result ?? null, id } };
   } catch (e) {
-    if (e instanceof RpcError) return errorResponse(id, serverError(e.message, e.type));
+    if (e instanceof RpcError)
+      return errorResponse(id, serverError(redactText(e.message, ctx.config), e.type));
     const err = e as Error;
     ctx.log.warn({ method: request.method, err: err.message }, "method failed");
-    return errorResponse(id, serverError(err.message, err.name || "Exception"));
+    return errorResponse(
+      id,
+      serverError(redactText(err.message, ctx.config), err.name || "Exception"),
+    );
   }
 }

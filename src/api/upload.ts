@@ -3,6 +3,7 @@ import { isCid } from "../shared/monacard.ts";
 import { clientIp } from "./client-ip.ts";
 import type { ApiContext } from "./context.ts";
 import { RateLimiter } from "./protect.ts";
+import { redactText } from "./redact.ts";
 
 /**
  * POST /api/upload_image (card.mona.jp compatible, MB_MONACARD_UPLOAD): a Monacard 2.0 image
@@ -271,7 +272,7 @@ export function registerUpload(app: FastifyInstance, ctx: ApiContext): void {
     } catch (e) {
       if (e instanceof UploadError) {
         if (e.status >= 500) ctx.log.warn({ err: e.message, ip }, "upload_image");
-        return send(reply, e.status, { error: { message: e.message } });
+        return send(reply, e.status, { error: { message: redactText(e.message) } });
       }
       throw e;
     }

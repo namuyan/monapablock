@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { PEERS_MAX_AGE_MS } from "../src/api/health.ts";
+import { PEERS_MAX_AGE_MS, unhealthyReasons } from "../src/api/health.ts";
 import type { GuardState } from "../src/api/v9-guard.ts";
 import { loadConfig } from "../src/shared/config.ts";
 import { coreRoot, on, rpc, setPeers, testApi } from "./helpers/api.ts";
@@ -25,7 +25,7 @@ describe("Monacoin Core without peers", () => {
     const t = api();
     setPeers(t.addrDb, 0);
     const r = await rpc(t, "broadcast_tx", { signed_tx_hex: "00" });
-    assert.match(JSON.stringify(r.body.error), /no connection to the network/);
+    assert.match(JSON.stringify(r.body.error), /cannot send transactions now/);
     for (const url of [SEND, `${SEND}/`, `${SEND}?verbose=true`]) {
       const res = await post(t, url);
       assert.equal(res.statusCode, 503, url);
@@ -57,18 +57,22 @@ describe("Monacoin Core without peers", () => {
     assert.equal(loadConfig({}).minPeers, 1);
   });
 
-  it("shows on /healthz, the status JSON and the front page", async () => {
+  it("makes /healthz 503 without telling clients the number or the reason", async () => {
     const t = api();
-    setPeers(t.addrDb, 0);
-    const h = await get(t, "/healthz");
-    assert.equal(h.statusCode, 503);
-    assert.equal(h.body, "Unhealthy");
-    assert.equal(h.headers["x-monapablock-unhealthy"], "no_peers");
-    assert.equal(JSON.parse((await get(t, "/api/")).body).monacoin_peers, 0);
-    assert.match((await get(t, "/")).body, /接続数: .*切り離されています/);
-    setPeers(t.addrDb, 4);
-    assert.equal((await get(t, "/healthz")).body, "Healthy");
-    assert.match((await get(t, "/")).body, /接続数: <span class="on">4</);
+    for (const n of [0, 4]) {
+      setPeers(t.addrDb, n);
+      const h = await get(t, "/healthz");
+      assert.equal(h.statusCode, n === 0 ? 503 : 200);
+      assert.equal(h.body, n === 0 ? "Unhealthy" : "Healthy");
+      assert.deepEqual(await unhealthyReasons(t.ctx), n === 0 ? ["no_peers"] : []);
+      const root = await get(t, "/");
+      const status = await get(t, "/api/");
+      const send = await post(t, SEND);
+      const seen = [h, root, status, send]
+        .map((r) => JSON.stringify(r.headers) + r.body)
+        .join("\n");
+      assert.doesNotMatch(seen, /peers|接続数|unhealthy:|Monacoin Core has/i);
+    }
   });
 });
 
@@ -77,7 +81,7 @@ describe("/healthz", () => {
     const t = api({ MB_TIP_MAX_AGE_MIN: "60" });
     const res = await get(t, "/healthz");
     assert.equal(res.statusCode, 503);
-    assert.equal(res.headers["x-monapablock-unhealthy"], "stale_tip");
+    assert.deepEqual(await unhealthyReasons(t.ctx), ["stale_tip"]);
     assert.equal(loadConfig({}).tipMaxAgeMs, 3_600_000);
     assert.equal(loadConfig({ MB_NETWORK: "testnet4" }).tipMaxAgeMs, 0);
   });
@@ -101,7 +105,7 @@ describe("/healthz", () => {
     t.ctx.v9Guard?.set({ ...s, blocking: true });
     const res = await get(t, "/healthz");
     assert.equal(res.statusCode, 503);
-    assert.equal(res.headers["x-monapablock-unhealthy"], "behind_v9");
+    assert.deepEqual(await unhealthyReasons(t.ctx), ["behind_v9"]);
     const root = (await get(t, "/")).body;
     assert.match(root, /v9 より遅れている。台帳を使う API を止めています/);
     assert.match(root, /v9 1700、このサーバー 1000/);

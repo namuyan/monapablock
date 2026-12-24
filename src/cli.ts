@@ -287,9 +287,12 @@ function status(): number {
   const config = loadConfig();
   const db = openDb(config.dbPath);
   let addrTip: number | null = null;
+  let peers: { connections: number; at: number } | null = null;
   if (existsSync(config.addrDbPath)) {
     const addr = openAddrDb(config.addrDbPath, { readonly: true });
-    addrTip = new AddrReader(addr).tip()?.height ?? null;
+    const reader = new AddrReader(addr);
+    addrTip = reader.tip()?.height ?? null;
+    peers = reader.peers();
     addr.close();
   }
   try {
@@ -298,6 +301,8 @@ function status(): number {
       stringifyJson({
         addrindex_db: config.addrDbPath,
         addrindex_last_block: addrTip,
+        monacoin_peers: peers?.connections ?? null,
+        monacoin_peers_at: peers === null ? null : Math.floor(peers.at / 1000),
         network: getMeta(db, "network"),
         db: config.dbPath,
         schema_version: SCHEMA_VERSION,

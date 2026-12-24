@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { isKnownCid } from "../shared/monacard.ts";
 import { clientIp } from "./client-ip.ts";
 import type { ApiContext } from "./context.ts";
+import { redactText } from "./redact.ts";
 
 /**
  * GET /ipfs/<cid>[/path]: content from the IPFS node (kubo's /api/v0/cat), for CIDs seen on
@@ -171,7 +172,7 @@ export async function ipfsHandler(ctx: ApiContext, req: FastifyRequest, reply: F
     reply.removeHeader("ETag");
     if (e instanceof IpfsError) {
       if (e.status >= 500) ctx.log.warn({ err: e.message, arg }, "ipfs proxy");
-      return plain(reply, e.status, e.message);
+      return plain(reply, e.status, redactText(e.message));
     }
     throw e;
   }

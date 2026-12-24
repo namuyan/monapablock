@@ -10,13 +10,17 @@ import { type ApiContext, isCaughtUp } from "./context.ts";
  * records the number of connections (getnetworkinfo), and serve
  *   - refuses to broadcast while there are fewer than MB_MIN_PEERS, and
  *   - answers 503 on /healthz then, or when the last block is older than MB_TIP_MAX_AGE_MIN.
+ *
+ * The number itself, and that it is the reason, are not shown to clients: watching it while
+ * disturbing nodes one by one would tell which node is this server's. They are in the log and in
+ * `node src/cli.ts status`.
  */
 
 /** A record older than this says nothing (addrindex stopped, or Monacoin Core does not answer). */
 export const PEERS_MAX_AGE_MS = 60_000;
 
 export const NO_PEERS_MESSAGE =
-  "Monacoin Core has no connection to the network, so the transaction was not sent. Try again later.";
+  "This server cannot send transactions now; the transaction was not sent. Try again later.";
 
 /** Monacoin Core's number of connections, or null when it is not known. */
 export function peerCount(ctx: ApiContext, now = Date.now()): number | null {
@@ -33,6 +37,19 @@ export function isIsolated(ctx: ApiContext): boolean {
   if (ctx.config.minPeers <= 0) return false;
   const n = peerCount(ctx);
   return n !== null && n < ctx.config.minPeers;
+}
+
+let loggedReasons = "";
+
+/** /healthz: the reasons only go to the log (when they change). */
+export async function isHealthy(ctx: ApiContext): Promise<boolean> {
+  const reasons = (await unhealthyReasons(ctx)).join(", ");
+  if (reasons !== loggedReasons) {
+    if (reasons === "") ctx.log.info("healthy again");
+    else ctx.log.warn({ reasons }, "unhealthy");
+    loggedReasons = reasons;
+  }
+  return reasons === "";
 }
 
 /** Why /healthz is not healthy (empty: healthy). */

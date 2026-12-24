@@ -12,11 +12,12 @@ import { addressToScript } from "../shared/address.ts";
 import { stringifyJson, toJsonText } from "../shared/json.ts";
 import { clientIp } from "./client-ip.ts";
 import { type ApiContext, isCaughtUp, isCoreCaughtUp } from "./context.ts";
-import { isIsolated, NO_PEERS_MESSAGE, peerCount, unhealthyReasons } from "./health.ts";
+import { isHealthy, isIsolated, NO_PEERS_MESSAGE } from "./health.ts";
 import { ipfsHandler } from "./ipfs-proxy.ts";
 import { handleRpc, indexUnavailable, type MethodDef, RpcError } from "./jsonrpc.ts";
 import { buildMethods } from "./methods/index.ts";
 import { isCacheableV2 } from "./protect.ts";
+import { redactText } from "./redact.ts";
 import { registerRoot } from "./root.ts";
 import { thumbHandler } from "./thumbs.ts";
 import { registerUi } from "./ui.ts";
@@ -102,8 +103,6 @@ async function statusJson(ctx: ApiContext) {
       block_index: tip?.block_index ?? "??",
     },
   };
-  const peers = peerCount(ctx);
-  if (peers !== null) result.monacoin_peers = peers;
   const guard = ctx.v9Guard?.get() ?? null;
   if (ctx.v9Guard) result.v9_guard = guard === null ? null : publicGuardState(guard);
   let status = 200;
@@ -167,7 +166,9 @@ async function proxyV2(ctx: ApiContext, req: FastifyRequest, reply: FastifyReply
         return {
           status: res.status,
           headers: copyHeaders(res),
-          body: Buffer.from(await res.arrayBuffer()),
+          body: res.ok
+            ? Buffer.from(await res.arrayBuffer())
+            : Buffer.from(redactText(await res.text())),
         };
       });
       if (!response) return json(reply, 502, { error: "counterparty-core is unreachable" });
@@ -179,6 +180,8 @@ async function proxyV2(ctx: ApiContext, req: FastifyRequest, reply: FastifyReply
     const res = await ctx.coreFetch(url, init());
     reply.code(res.status);
     for (const [k, v] of copyHeaders(res)) reply.header(k, v);
+    // core's errors can name the address of Monacoin Core
+    if (!res.ok) return reply.send(redactText(await res.text()));
     return reply.send(
       res.body ? Readable.fromWeb(res.body as import("node:stream/web").ReadableStream) : "",
     );
@@ -258,7 +261,7 @@ function v9GuardHook(ctx: ApiContext) {
     cors(ctx, reply);
     reply.header("retry-after", 60);
     reply.header("x-monapablock-v9-guard", s.status);
-    const message = `Stopped by the v9 reference check: ${s.reason ?? s.status}`;
+    const message = `Stopped by the v9 reference check: ${redactText(s.reason ?? s.status)}`;
     const detail = publicGuardState(s);
     if (rpc) {
       return json(reply, 503, {
@@ -301,7 +304,7 @@ async function esploraHandler(
     return reply
       .code(status)
       .type("text/plain")
-      .send((e as Error).message);
+      .send(redactText((e as Error).message, ctx.config));
   }
 }
 
@@ -363,9 +366,7 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
   }
 
   app.get("/healthz", async (_req, reply) => {
-    const reasons = await unhealthyReasons(ctx);
-    const ok = reasons.length === 0;
-    if (!ok) reply.header("x-monapablock-unhealthy", reasons.join(", "));
+    const ok = await isHealthy(ctx);
     return reply
       .code(ok ? 200 : 503)
       .type("text/plain")

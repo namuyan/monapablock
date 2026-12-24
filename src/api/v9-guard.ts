@@ -1,6 +1,7 @@
 import { CoreClient } from "../core-client/client.ts";
 import type { Config } from "../shared/config.ts";
 import type { Logger } from "../shared/log.ts";
+import { redactText } from "./redact.ts";
 import { UPLOAD_PATH } from "./upload.ts";
 
 /**
@@ -157,7 +158,7 @@ export function publicGuardState(s: GuardState) {
   return {
     status: s.status,
     blocking: s.blocking,
-    reason: s.reason,
+    reason: s.reason === null ? null : redactText(s.reason),
     v9_height: s.v9Height,
     v11_height: s.v11Height,
     matched_height: s.matchedHeight,
@@ -286,7 +287,7 @@ export class V9Checker {
     const prev = this.s;
     this.s = { ...prev, ...next, checkedAt: this.now() };
     if (prev.status !== this.s.status || prev.blocking !== this.s.blocking) {
-      const fields = { ...publicGuardState(this.s) };
+      const fields = { ...publicGuardState(this.s), reason: this.s.reason };
       if (this.s.blocking) this.o.log.error(fields, "v9 guard: ledger APIs stopped");
       else if (this.s.status === "ok") this.o.log.info(fields, "v9 guard: v9 and v11 match");
       else this.o.log.warn(fields, `v9 guard: ${this.s.status}`);

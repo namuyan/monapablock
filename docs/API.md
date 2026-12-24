@@ -90,10 +90,10 @@ API を止めるのは次のときです。
 
 Monacoin Core は、接続が 0 でも取引を自分の mempool に入れて txid を返します（ネットワークには届かず、後から自動で再配信もされません）。そのため、`addrindex` が 10 秒ごとに記録する接続数が `MB_MIN_PEERS`（既定 1。regtest は 0＝確かめない）より少ない間は、取引の送信を断ります。
 
-- `broadcast_tx`: HTTP 200、`error.code` -32000、`Monacoin Core has no connection to the network, so the transaction was not sent. …`
+- `broadcast_tx`: HTTP 200、`error.code` -32000、`This server cannot send transactions now; the transaction was not sent. Try again later.`
 - `POST /v2/bitcoin/transactions`: HTTP 503 と `{"error":"…"}`（同じ文、`retry-after: 60`）。
 
-接続数が分からないとき（`addrindex` が動いていない、記録が 1 分より古い）は断りません。
+応答には接続数も理由も出しません。接続数が分からないとき（`addrindex` が動いていない、記録が 1 分より古い）は断りません。
 
 ## 2. JSON-RPC（`POST /api`）
 
@@ -536,11 +536,10 @@ counterblock の `GET /_api` と同じキーです。
 | `counterblock_cur_block`・`counterblock_last_processed_block` | 取り込んだ最後のブロック（`block_hash`・`block_index`）  |
 | `*_check_elapsed`                                             | 確認にかかった秒                                         |
 | `v9_guard`                                                    | v9 との照合の状態（`MB_V9_URL` を設定したときだけ。1-4） |
-| `monacoin_peers`                                              | Monacoin Core の接続数（分かるときだけ。1-5）            |
 
 HTTP は正常なら 200、core に届かなければ 500（`ERROR` キー付き）、追いついていなければ 510・511（counterblock と同じ）。v9 との照合で止めているときは 503（`ERROR` は `v9_reference_<status>`。1-4）。
 
-`GET /healthz` は正常なら `Healthy`（200）、次のどれかなら `Unhealthy`（503）。理由は `x-monapablock-unhealthy` ヘッダーに入ります。
+`GET /healthz` は正常なら `Healthy`（200）、次のどれかなら `Unhealthy`（503）。理由は応答に出さず、`serve` のログに出します。
 
 | 理由            | 内容                                                                                          |
 | --------------- | --------------------------------------------------------------------------------------------- |
