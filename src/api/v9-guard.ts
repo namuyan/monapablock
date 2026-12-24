@@ -88,6 +88,13 @@ export function isGuardMessage(m: unknown): m is GuardMessage {
 /** One side a few blocks behind the other is normal (each side parses a new block when it sees it). */
 export const LAG_TOLERANCE_BLOCKS = 3;
 
+/**
+ * core answers 503 "Counterparty not ready" on most routes for a moment whenever blocks come in
+ * quick succession, so a failed check of v11 is repeated soon and shown only once it has lasted.
+ */
+export const CORE_RETRY_MS = 15_000;
+export const CORE_NOTICE_MS = 3 * 60_000;
+
 /** API v2: composing a send of MONA only builds a Monacoin transaction (no ledger is read). */
 const MONA_SEND_COMPOSE = /^\/v2\/addresses\/[^/]+\/compose\/send$/;
 
@@ -249,6 +256,11 @@ export class V9Checker {
 
   state(): GuardState {
     return this.s;
+  }
+
+  /** Is core failing to answer the check? Then the next one should not wait a whole interval. */
+  coreFailing(): boolean {
+    return this.coreErrorSince !== null;
   }
 
   private async rpc<T>(method: string, params: Record<string, unknown>): Promise<T> {
@@ -437,6 +449,8 @@ export class V9Checker {
     this.coreErrorSince ??= now;
     this.o.log.debug({ err }, "v9 guard: v11 check failed");
     if (this.s.status === "mismatch") return this.update({});
+    // not worth a word yet: keep the last state (its checkedAt tells how old it is)
+    if (now - this.coreErrorSince < CORE_NOTICE_MS) return this.s;
     return this.update({
       status: "core_unreachable",
       // what already stopped the APIs is not over because core went away
@@ -503,7 +517,12 @@ export function startV9Guard(
   let stopped = false;
   const run = async () => {
     onState(await checker.check());
-    if (!stopped) timer = setTimeout(run, config.v9IntervalMs);
+    if (!stopped) {
+      const wait = checker.coreFailing()
+        ? Math.min(CORE_RETRY_MS, config.v9IntervalMs)
+        : config.v9IntervalMs;
+      timer = setTimeout(run, wait);
+    }
   };
   log.info(
     {

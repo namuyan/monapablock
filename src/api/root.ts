@@ -125,7 +125,7 @@ const GUARD_TEXT: Record<GuardState["status"], string> = {
   ok: "一致",
   lagging: "v9 が遅れている",
   behind: "このサーバーが v9 より遅れている",
-  core_unreachable: "counterparty-core に届かない",
+  core_unreachable: "counterparty-core を確認できない",
   unreachable: "v9 に届かない",
   mismatch: "台帳が v9 と違う",
 };
@@ -140,7 +140,7 @@ export function guardHtml(ctx: ApiContext): string {
   const heights = s.status === "behind" ? `（v9 ${s.v9Height}、このサーバー ${s.v11Height}）` : "";
   const matched =
     s.matchedHeight === null ? "" : `（一致を確かめた最後のブロック ${s.matchedHeight}）`;
-  return `<p>v9 との台帳の照合: 有効（<span class="${cls}">${GUARD_TEXT[s.status]}${stopped}</span>）${heights}${matched}</p>`;
+  return `<p>v9 との台帳の照合: 有効（<span class="${cls}">${GUARD_TEXT[s.status]}${stopped}</span>）${heights}${matched}。約 ${Math.round(ctx.config.v9IntervalMs / 1000)} 秒ごとに確認</p>`;
 }
 
 export function rootHtml(ctx: ApiContext): string {

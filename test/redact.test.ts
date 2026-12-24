@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { redactText } from "../src/api/redact.ts";
-import { publicGuardState, V9Checker } from "../src/api/v9-guard.ts";
+import { CORE_NOTICE_MS, publicGuardState, V9Checker } from "../src/api/v9-guard.ts";
 import { CoreClient } from "../src/core-client/client.ts";
 import { createLogger } from "../src/shared/log.ts";
 import { ADDR, coreRoot, rpc, testApi } from "./helpers/api.ts";
@@ -61,7 +61,9 @@ describe("the public answers do not name the upstreams", () => {
   });
 
   it("the v9 guard's reason", async () => {
+    let now = 0;
     const checker = new V9Checker({
+      now: () => now,
       v9Url: "https://v9.example/_api",
       core: new CoreClient("http://10.1.2.3:9402", {
         fetch: (async () => {
@@ -77,6 +79,8 @@ describe("the public answers do not name the upstreams", () => {
       timeoutMs: 1000,
       log: createLogger("silent", "t"),
     });
+    await checker.check();
+    now += CORE_NOTICE_MS;
     const s = await checker.check();
     assert.match(String(s.reason), LEAK, "the log keeps the full text");
     assert.doesNotMatch(String(publicGuardState(s).reason), LEAK);

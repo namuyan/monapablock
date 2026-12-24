@@ -75,7 +75,7 @@ API を止めるのは次のときです。
 | `unreachable`      | v9 が答えない・エラーを返す状態が `MB_V9_ERROR_GRACE_MIN`（既定 60 分）続いた                                                                                                                                                          |
 | `lagging`          | v9 が 3 ブロックより多く遅れている、または比べられるブロックが無い状態が `MB_V9_LAG_GRACE_MIN`（既定 240 分）続いた                                                                                                                    |
 | `behind`           | v11（このサーバー）が v9 より 3 ブロックより多く遅れている状態が `MB_V9_BEHIND_GRACE_MIN`（既定 15 分）続いた。Monacoin Core がネットワークから切り離されると、止まった高さの古いブロックは一致し続けるので、v9 の高さとの差で見分ける |
-| `core_unreachable` | counterparty-core が照合に答えない状態が `MB_V9_BEHIND_GRACE_MIN` 続いた                                                                                                                                                               |
+| `core_unreachable` | counterparty-core が照合に答えない状態が `MB_V9_BEHIND_GRACE_MIN` 続いた（表示は 3 分続いてから。ブロックが続けて来たときの一時的な 503 は 15 秒後に確かめ直す）                                                                       |
 
 止めている間は、JSON-RPC が HTTP 503 と `{"jsonrpc":"2.0","error":{"code":-32000,"message":"Stopped by the v9 reference check: …","data":{"v9_guard":{…}}},"id":null}`、`/v2/*` などは HTTP 503 と `{"error":"Stopped by the v9 reference check: …","v9_guard":{…}}` を返します（`retry-after: 60`、`x-monapablock-v9-guard: <status>`）。状態 JSON は 503 で、`ERROR` が `v9_reference_<status>` です。
 

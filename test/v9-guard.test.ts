@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  CORE_NOTICE_MS,
   type GuardState,
   isGuardExempt,
   LAG_TOLERANCE_BLOCKS,
@@ -223,6 +224,9 @@ describe("V9Checker", () => {
     assert.equal(s.blocking, true);
     w.v11Down = true;
     s = await checker.check();
+    assert.equal(s.blocking, true);
+    w.now += CORE_NOTICE_MS;
+    s = await checker.check();
     assert.equal(s.status, "core_unreachable");
     assert.equal(s.blocking, true);
     w.v9Down = false;
@@ -246,12 +250,22 @@ describe("V9Checker", () => {
 
   it("does not stay ok while core does not answer, and stops after the same grace", async () => {
     const { w, checker } = fixture();
-    await checker.check();
+    const before = await checker.check();
     w.v11Down = true;
+    // a moment ("Counterparty not ready" while blocks come in) is not shown, only tried again soon
     let s = await checker.check();
+    assert.equal(s, before);
+    assert.equal(checker.coreFailing(), true);
+    w.v11Down = false;
+    assert.equal((await checker.check()).status, "ok");
+    assert.equal(checker.coreFailing(), false);
+    w.v11Down = true;
+    await checker.check();
+    w.now += CORE_NOTICE_MS;
+    s = await checker.check();
     assert.equal(s.status, "core_unreachable");
     assert.equal(s.blocking, false);
-    w.now += 15 * MIN;
+    w.now += 15 * MIN - CORE_NOTICE_MS;
     s = await checker.check();
     assert.equal(s.blocking, true);
     w.v11Down = false;
