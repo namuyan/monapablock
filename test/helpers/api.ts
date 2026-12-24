@@ -132,6 +132,13 @@ export function addMempoolTx(
   }
 }
 
+/** What addrindex records of Monacoin Core's connections (`at`: ms since the epoch). */
+export function setPeers(db: AddrDb, connections: number, at = Date.now()): void {
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('peers', ?)").run(
+    JSON.stringify({ connections, at }),
+  );
+}
+
 export function addPubkey(db: AddrDb, address: string, pubkey: string): void {
   db.prepare("INSERT INTO pubkeys (script_key, pubkey) VALUES (?, ?)").run(
     keyOf(address),
@@ -149,6 +156,7 @@ export function testApi(
     MB_NETWORK: "mainnet",
     MB_CORE_URL: "http://core",
     MB_DATA_DIR: "/nonexistent",
+    MB_TIP_MAX_AGE_MIN: "0", // the test tip has a fixed time
     ...env,
   });
   const db = openDb(":memory:");

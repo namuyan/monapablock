@@ -10,6 +10,7 @@ import { multisigMembers } from "../../shared/address.ts";
 import type { Json } from "../../shared/json.ts";
 import { pyFloatStr } from "../../shared/pyfmt.ts";
 import type { ApiContext } from "../context.ts";
+import { isIsolated, NO_PEERS_MESSAGE } from "../health.ts";
 import { type MethodDef, RpcError } from "../jsonrpc.ts";
 import { asInt, asString, asStringList, pathSafe, truthy } from "./params.ts";
 
@@ -200,6 +201,7 @@ export const chainMethods: Record<string, MethodDef> = {
     fn: async (p, ctx) => {
       const hex = asString(p.signed_tx_hex, "signed_tx_hex");
       if (!/^[0-9a-fA-F]+$/.test(hex)) throw new RpcError("signed_tx_hex must be hex");
+      if (isIsolated(ctx)) throw new RpcError(NO_PEERS_MESSAGE);
       try {
         return await ctx.core.post("/v2/bitcoin/transactions", { signedhex: hex });
       } catch (e) {

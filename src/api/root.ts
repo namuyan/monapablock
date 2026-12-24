@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ApiContext } from "./context.ts";
+import { isIsolated, peerCount } from "./health.ts";
 import type { GuardState } from "./v9-guard.ts";
 
 /**
@@ -124,6 +125,8 @@ const GUARD_TEXT: Record<GuardState["status"], string> = {
   checking: "確認待ち",
   ok: "一致",
   lagging: "v9 が遅れている",
+  behind: "このサーバーが v9 より遅れている",
+  core_unreachable: "counterparty-core に届かない",
   unreachable: "v9 に届かない",
   mismatch: "台帳が v9 と違う",
 };
@@ -135,9 +138,20 @@ export function guardHtml(ctx: ApiContext): string {
   if (!s) return '<p>v9 との台帳の照合: 有効（<span class="off">確認待ち</span>）</p>';
   const cls = s.status === "ok" ? "on" : "off";
   const stopped = s.blocking ? "。台帳を使う API を止めています" : "";
+  const heights = s.status === "behind" ? `（v9 ${s.v9Height}、このサーバー ${s.v11Height}）` : "";
   const matched =
     s.matchedHeight === null ? "" : `（一致を確かめた最後のブロック ${s.matchedHeight}）`;
-  return `<p>v9 との台帳の照合: 有効（<span class="${cls}">${GUARD_TEXT[s.status]}${stopped}</span>）${matched}</p>`;
+  return `<p>v9 との台帳の照合: 有効（<span class="${cls}">${GUARD_TEXT[s.status]}${stopped}</span>）${heights}${matched}</p>`;
+}
+
+/** Monacoin Core's connections, or "" when they are not known. */
+export function peersHtml(ctx: ApiContext): string {
+  const n = peerCount(ctx);
+  if (n === null) return "";
+  const text = isIsolated(ctx)
+    ? `<span class="off">${n}（ネットワークから切り離されています。取引の送信を止めています）</span>`
+    : `<span class="on">${n}</span>`;
+  return `<p>Monacoin Core の接続数: ${text}</p>`;
 }
 
 export function rootHtml(ctx: ApiContext): string {
@@ -180,6 +194,7 @@ ${rows}
 </tbody>
 </table>
 ${guardHtml(ctx)}
+${peersHtml(ctx)}
 <p class="muted">CORS が「なし」のものは、他のサイトのスクリプトからは読めません（サーバー間や同じサイトからは使えます）。</p>
 <p class="muted">ソースコード: <a href="https://github.com/namuyan/monapablock">github.com/namuyan/monapablock</a>（MIT）</p>
 </body>

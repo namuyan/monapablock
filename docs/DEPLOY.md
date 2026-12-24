@@ -147,9 +147,10 @@ ingress:
 
 ## 9. 監視
 
-- `GET /healthz`: 追いついていれば `Healthy`（200）、そうでなければ 503。
-- `GET /api`: counterblock と同じ状態 JSON（API.md の 3 章）。`MB_V9_URL` を設定していれば `v9_guard` に v9 との照合の状態が入り、止めている間は 503（API.md の 1-4）。`/healthz` は照合の結果では変わりません。
-- v9 との照合のログ（名前 `v9-guard`）: 一致に戻ると `v9 guard: v9 and v11 match`、遅れ・届かないと `v9 guard: lagging`／`unreachable`、API を止めると `v9 guard: ledger APIs stopped`（error）。
+- `GET /healthz`: 正常なら `Healthy`（200）。追いついていない、Monacoin Core の接続が無い、最後のブロックが古い、v9 より遅れて API を止めているときは 503 で、理由は `x-monapablock-unhealthy` ヘッダーに入ります（API.md の 3 章）。
+- `GET /api`: counterblock と同じ状態 JSON（API.md の 3 章）。`MB_V9_URL` を設定していれば `v9_guard` に v9 との照合の状態が入り、止めている間は 503（API.md の 1-4）。`monacoin_peers` は Monacoin Core の接続数。
+- v9 との照合のログ（名前 `v9-guard`）: 一致に戻ると `v9 guard: v9 and v11 match`、遅れ・届かないと `v9 guard: lagging`／`behind`／`core_unreachable`／`unreachable`、API を止めると `v9 guard: ledger APIs stopped`（error）。
+- 接続のログ（`addrindex`）: 接続が 0 になると `Monacoin Core has no peers`、戻ると `Monacoin Core has peers again`。
 - `node src/cli.ts status`: 取り込んだ高さ（`index`・`addrindex`）。
 - ログ: `index` は同期中 `indexing`、先端で `status`。core が答えないと `core check failed; using its last answer for a while`、戻ると `core answers again`（その間 `MB_CORE_STALE_MS` を過ぎると JSON-RPC が 525）。
 
@@ -167,13 +168,14 @@ ingress:
 
 ## 11. よくある問題
 
-| 症状                                          | 原因と対処                                                                               |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `addrindex` が `HTTP 401 (check credentials)` | `MB_BACKEND_RPC_URL` のユーザー名・パスワードの誤り                                      |
-| JSON-RPC がずっと 525                         | `index` が追いついていない、または core が `MB_CORE_STALE_MS` を超えて答えていない       |
-| JSON-RPC が 503 `index is not available`      | `index` をまだ動かしていない、`MB_DATA_DIR`・`MB_NETWORK` が `serve` と違う、開発版の DB |
-| 全員が同じ回数制限を受ける／制限が効かない    | `MB_TRUST_PROXY` の設定（6 章）                                                          |
-| `/ipfs/`・`/thumb/` が 404 のまま             | `MB_IPFS=true` が無い、kubo が動いていない、まだピン留め・縮小していない                 |
-| 起動時に `cannot read the Monacard 1.0 list`  | `MB_MONACARD_V1_FILE` の誤り・`share/` が無い。使わないなら `MB_MONACARD_V1=false`       |
-| `/api/upload_image` が 404                    | `MB_MONACARD_UPLOAD=true` と `MB_IPFS=true` の両方が要る                                 |
-| Windows で `npm ci` が失敗する                | Node 22 では better-sqlite3 のビルド済みが無い。Node 24 を使う（運用は Linux を推奨）    |
+| 症状                                                                           | 原因と対処                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `addrindex` が `HTTP 401 (check credentials)`                                  | `MB_BACKEND_RPC_URL` のユーザー名・パスワードの誤り                                                                                                                                         |
+| JSON-RPC がずっと 525                                                          | `index` が追いついていない、または core が `MB_CORE_STALE_MS` を超えて答えていない                                                                                                          |
+| JSON-RPC が 503 `index is not available`                                       | `index` をまだ動かしていない、`MB_DATA_DIR`・`MB_NETWORK` が `serve` と違う、開発版の DB                                                                                                    |
+| 送信が `Monacoin Core has no connection…` で断られる、`/healthz` が `no_peers` | Monacoin Core の接続が 0。`getnetworkinfo` と `debug.log` で接続（Tor なら `proxy`・`onlynet`）を確かめる。接続 0 の間に mempool に入った取引は、戻った後に `sendrawtransaction` で送り直す |
+| 全員が同じ回数制限を受ける／制限が効かない                                     | `MB_TRUST_PROXY` の設定（6 章）                                                                                                                                                             |
+| `/ipfs/`・`/thumb/` が 404 のまま                                              | `MB_IPFS=true` が無い、kubo が動いていない、まだピン留め・縮小していない                                                                                                                    |
+| 起動時に `cannot read the Monacard 1.0 list`                                   | `MB_MONACARD_V1_FILE` の誤り・`share/` が無い。使わないなら `MB_MONACARD_V1=false`                                                                                                          |
+| `/api/upload_image` が 404                                                     | `MB_MONACARD_UPLOAD=true` と `MB_IPFS=true` の両方が要る                                                                                                                                    |
+| Windows で `npm ci` が失敗する                                                 | Node 22 では better-sqlite3 のビルド済みが無い。Node 24 を使う（運用は Linux を推奨）                                                                                                       |

@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseBlock, reversed, sha256d } from "../src/addrindex/block.ts";
 import { ADDR_APPLICATION_ID, AddrReader, openAddrDb } from "../src/addrindex/db.ts";
-import { type AddrIndexConfig, AddrIndexError, AddrIndexer } from "../src/addrindex/indexer.ts";
+import {
+  type AddrIndexConfig,
+  AddrIndexError,
+  AddrIndexer,
+  PEERS_INTERVAL_MS,
+} from "../src/addrindex/indexer.ts";
 import type { JsonRpcClient } from "../src/api/upstreams.ts";
 import { addressToScript, hash160, p2pkhScript, segwitDecode } from "../src/shared/address.ts";
 import { createLogger } from "../src/shared/log.ts";
@@ -93,6 +98,8 @@ class FakeChain {
   /** txid -> raw transaction; `lost` are listed by getrawmempool but cannot be fetched. */
   mempool = new Map<string, Buffer>();
   lost = new Set<string>();
+  /** getnetworkinfo's connections; null: the call fails. */
+  connections: number | null = 8;
 
   add(txs: Buffer[], tag = "") {
     const height = this.main.length;
@@ -112,6 +119,9 @@ class FakeChain {
     switch (method) {
       case "getblockchaininfo":
         return { chain: "main" };
+      case "getnetworkinfo":
+        if (this.connections === null) throw new Error("Monacoin Core is down");
+        return { connections: this.connections };
       case "getblockcount":
         return this.main.length - 1;
       case "getblockhash":
@@ -427,4 +437,38 @@ it("a database from a development version is refused (readers too)", async () =>
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("syncPeers", () => {
+  it("records Monacoin Core's connections for serve, at most every PEERS_INTERVAL_MS", async () => {
+    const { chain, ix, reader } = setup();
+    assert.equal(reader.peers(), null);
+    let t = 1_000_000;
+    await ix.syncPeers(t);
+    assert.deepEqual(reader.peers(), { connections: 8, at: t });
+    chain.connections = 0;
+    await ix.syncPeers(t + 1);
+    assert.equal(reader.peers()?.connections, 8, "not asked again yet");
+    t += PEERS_INTERVAL_MS;
+    await ix.syncPeers(t);
+    assert.deepEqual(reader.peers(), { connections: 0, at: t });
+    // a failure keeps the old record, which goes stale by its time
+    chain.connections = null;
+    await ix.syncPeers(t + PEERS_INTERVAL_MS);
+    assert.deepEqual(reader.peers(), { connections: 0, at: t });
+  });
+
+  it("is part of the run loop", async () => {
+    const { chain, ix, reader } = setup();
+    buildChain(chain);
+    chain.connections = 0;
+    const stop = new AbortController();
+    const running = ix.run(stop.signal);
+    while (reader.peers() === null || reader.tip()?.height !== 2) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    stop.abort();
+    await running;
+    assert.equal(reader.peers()?.connections, 0);
+  });
 });

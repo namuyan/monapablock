@@ -71,6 +71,7 @@ function fixture() {
     depth: 10,
     errorGraceMs: 60 * MIN,
     lagGraceMs: 240 * MIN,
+    behindGraceMs: 15 * MIN,
     mismatchChecks: 3,
     mismatchMinMs: 5 * MIN,
     timeoutMs: 1000,
@@ -196,14 +197,81 @@ describe("V9Checker", () => {
     assert.equal(s.status, "ok");
   });
 
-  it("does nothing while v11 itself is unavailable", async () => {
+  it("stops when v11 stays behind v9 (Monacoin Core cut off), although the old blocks match", async () => {
     const { w, checker } = fixture();
-    const before = await checker.check();
-    w.v11Down = true;
+    await checker.check();
+    let k = 0;
+    // v11 stands still at H; v9 gets a block per check
+    const step = async () => {
+      w.now += 1.5 * MIN;
+      w.v9 = chain(H + ++k);
+      return checker.check();
+    };
+    for (let i = 0; i < LAG_TOLERANCE_BLOCKS; i++) assert.equal((await step()).status, "ok");
+    let s = await step();
+    assert.equal(s.status, "behind");
+    assert.equal(s.blocking, false);
+    assert.equal(s.matchedHeight, H, "the blocks are still compared");
+    for (let i = 0; i < 9; i++) assert.equal((await step()).blocking, false, "13.5 min");
+    s = await step();
+    assert.equal(s.blocking, true, "15 min");
+    assert.match(String(s.reason), /v11 is 14 blocks behind v9/);
+    // neither v9 nor core going away lifts it
     w.v9Down = true;
-    w.now += 600 * MIN;
-    const after = await checker.check();
-    assert.equal(after, before);
+    s = await checker.check();
+    assert.equal(s.status, "behind");
+    assert.equal(s.blocking, true);
+    w.v11Down = true;
+    s = await checker.check();
+    assert.equal(s.status, "core_unreachable");
+    assert.equal(s.blocking, true);
+    w.v9Down = false;
+    w.v11Down = false;
+    assert.equal((await checker.check()).blocking, true);
+    // connected again and caught up
+    w.v11 = chain(H + k, 100);
+    s = await checker.check();
+    assert.equal(s.status, "ok");
+    assert.equal(s.blocking, false);
+  });
+
+  it("is behind, not lagging, when v11 is left on another chain", async () => {
+    const { w, checker } = fixture();
+    w.v11 = chain(H, 100, "fork");
+    w.v9 = chain(H + 10);
+    const s = await checker.check();
+    assert.equal(s.status, "behind");
+    assert.equal(s.matchedHeight, null);
+  });
+
+  it("does not stay ok while core does not answer, and stops after the same grace", async () => {
+    const { w, checker } = fixture();
+    await checker.check();
+    w.v11Down = true;
+    let s = await checker.check();
+    assert.equal(s.status, "core_unreachable");
+    assert.equal(s.blocking, false);
+    w.now += 15 * MIN;
+    s = await checker.check();
+    assert.equal(s.blocking, true);
+    w.v11Down = false;
+    s = await checker.check();
+    assert.equal(s.status, "ok");
+    assert.equal(s.blocking, false);
+  });
+
+  it("keeps a confirmed mismatch while core does not answer", async () => {
+    const { w, checker } = fixture();
+    w.v9 = w.v9.map((b) => ({ ...b, ledger_hash: hex("x", b.block_index) }));
+    for (let i = 0; i < 5; i++) {
+      await checker.check();
+      w.now += 1.5 * MIN;
+    }
+    assert.equal(checker.state().status, "mismatch");
+    w.v11Down = true;
+    const s = await checker.check();
+    assert.equal(s.status, "mismatch");
+    assert.equal(s.blocking, true);
   });
 
   it("compares up to v11's tip when v9 is ahead", async () => {

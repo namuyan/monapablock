@@ -12,6 +12,7 @@ import { addressToScript } from "../shared/address.ts";
 import { stringifyJson, toJsonText } from "../shared/json.ts";
 import { clientIp } from "./client-ip.ts";
 import { type ApiContext, isCaughtUp, isCoreCaughtUp } from "./context.ts";
+import { isIsolated, NO_PEERS_MESSAGE, peerCount, unhealthyReasons } from "./health.ts";
 import { ipfsHandler } from "./ipfs-proxy.ts";
 import { handleRpc, indexUnavailable, type MethodDef, RpcError } from "./jsonrpc.ts";
 import { buildMethods } from "./methods/index.ts";
@@ -43,6 +44,8 @@ const HOP_BY_HOP = new Set([
 ]);
 
 const ADDRESS_RE = /^[A-Za-z0-9]{20,100}$/;
+/** core's route that sends a signed transaction (sendrawtransaction). */
+const BROADCAST_PATH = "/v2/bitcoin/transactions";
 const TXID_RE = /^[0-9a-fA-F]{64}$/;
 
 function cors(ctx: ApiContext, reply: FastifyReply): void {
@@ -99,6 +102,8 @@ async function statusJson(ctx: ApiContext) {
       block_index: tip?.block_index ?? "??",
     },
   };
+  const peers = peerCount(ctx);
+  if (peers !== null) result.monacoin_peers = peers;
   const guard = ctx.v9Guard?.get() ?? null;
   if (ctx.v9Guard) result.v9_guard = guard === null ? null : publicGuardState(guard);
   let status = 200;
@@ -142,6 +147,10 @@ async function proxyV2(ctx: ApiContext, req: FastifyRequest, reply: FastifyReply
   const path = req.url.split("?")[0] ?? "";
   if (method === "POST" && !ctx.config.v2PostPaths.includes(path.replace(/\/+$/, ""))) {
     return json(reply, 405, { error: "Method not allowed through monapablock" });
+  }
+  if (method === "POST" && path.replace(/\/+$/, "") === BROADCAST_PATH && isIsolated(ctx)) {
+    reply.header("retry-after", 60);
+    return json(reply, 503, { error: NO_PEERS_MESSAGE });
   }
   const url = ctx.config.coreUrl + req.url;
   const init = (): RequestInit => ({
@@ -354,7 +363,9 @@ export function buildServer(ctx: ApiContext, options: ServerOptions = {}): Fasti
   }
 
   app.get("/healthz", async (_req, reply) => {
-    const ok = isCaughtUp(await ctx.state.snapshot());
+    const reasons = await unhealthyReasons(ctx);
+    const ok = reasons.length === 0;
+    if (!ok) reply.header("x-monapablock-unhealthy", reasons.join(", "));
     return reply
       .code(ok ? 200 : 503)
       .type("text/plain")

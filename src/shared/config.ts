@@ -182,10 +182,17 @@ export interface Config {
   v9ErrorGraceMs: number;
   /** v9 behind v11 (or no block to compare) for this long stops the ledger APIs. */
   v9LagGraceMs: number;
+  /** v11 behind v9 (or core not answering the check) for this long stops the ledger APIs. */
+  v9BehindGraceMs: number;
   /** A mismatch stops the ledger APIs once seen in this many checks in a row… */
   v9MismatchChecks: number;
   /** …spanning at least this long. */
   v9MismatchMinMs: number;
+
+  /** Refuse to broadcast while Monacoin Core has fewer connections than this (0: never). */
+  minPeers: number;
+  /** /healthz answers 503 when the last block is older than this (0: not checked). */
+  tipMaxAgeMs: number;
 }
 
 // mainnet 4130 and testnet4 14130 avoid counterblock (v9: 4100, 14100); regtest avoids 24100,
@@ -372,8 +379,12 @@ export function loadConfig(env: Env = process.env): Config {
     v9Depth: Math.min(249, Math.max(1, int(env, "MB_V9_DEPTH", 10))),
     v9ErrorGraceMs: Math.max(1, int(env, "MB_V9_ERROR_GRACE_MIN", 60)) * 60_000,
     v9LagGraceMs: Math.max(1, int(env, "MB_V9_LAG_GRACE_MIN", 240)) * 60_000,
+    v9BehindGraceMs: Math.max(1, int(env, "MB_V9_BEHIND_GRACE_MIN", 15)) * 60_000,
     v9MismatchChecks: Math.max(1, int(env, "MB_V9_MISMATCH_CHECKS", 3)),
     v9MismatchMinMs: Math.max(0, int(env, "MB_V9_MISMATCH_MIN", 5)) * 60_000,
+    // a regtest node has no peers and makes blocks only on demand
+    minPeers: Math.max(0, int(env, "MB_MIN_PEERS", net === "regtest" ? 0 : 1)),
+    tipMaxAgeMs: Math.max(0, int(env, "MB_TIP_MAX_AGE_MIN", net === "mainnet" ? 60 : 0)) * 60_000,
   };
 }
 

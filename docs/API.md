@@ -69,11 +69,13 @@ core が一時的に答えないときは、最後に取れた状態を `MB_CORE
 
 API を止めるのは次のときです。
 
-| 状態（`status`） | いつ止めるか                                                                                                        |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `mismatch`       | 同じブロックで `ledger_hash` か `txlist_hash` が違う（既定は 3 回続けて、かつ 5 分以上）。v9 が落ちても解除しない   |
-| `unreachable`    | v9 が答えない・エラーを返す状態が `MB_V9_ERROR_GRACE_MIN`（既定 60 分）続いた                                       |
-| `lagging`        | v9 が 3 ブロックより多く遅れている、または比べられるブロックが無い状態が `MB_V9_LAG_GRACE_MIN`（既定 240 分）続いた |
+| 状態（`status`）   | いつ止めるか                                                                                                                                                                                                                           |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mismatch`         | 同じブロックで `ledger_hash` か `txlist_hash` が違う（既定は 3 回続けて、かつ 5 分以上）。v9 が落ちても解除しない                                                                                                                      |
+| `unreachable`      | v9 が答えない・エラーを返す状態が `MB_V9_ERROR_GRACE_MIN`（既定 60 分）続いた                                                                                                                                                          |
+| `lagging`          | v9 が 3 ブロックより多く遅れている、または比べられるブロックが無い状態が `MB_V9_LAG_GRACE_MIN`（既定 240 分）続いた                                                                                                                    |
+| `behind`           | v11（このサーバー）が v9 より 3 ブロックより多く遅れている状態が `MB_V9_BEHIND_GRACE_MIN`（既定 15 分）続いた。Monacoin Core がネットワークから切り離されると、止まった高さの古いブロックは一致し続けるので、v9 の高さとの差で見分ける |
+| `core_unreachable` | counterparty-core が照合に答えない状態が `MB_V9_BEHIND_GRACE_MIN` 続いた                                                                                                                                                               |
 
 止めている間は、JSON-RPC が HTTP 503 と `{"jsonrpc":"2.0","error":{"code":-32000,"message":"Stopped by the v9 reference check: …","data":{"v9_guard":{…}}},"id":null}`、`/v2/*` などは HTTP 503 と `{"error":"Stopped by the v9 reference check: …","v9_guard":{…}}` を返します（`retry-after: 60`、`x-monapablock-v9-guard: <status>`）。状態 JSON は 503 で、`ERROR` が `v9_reference_<status>` です。
 
@@ -82,7 +84,16 @@ API を止めるのは次のときです。
 - パス: `/`・`/robots.txt`・`/ui/`・`/healthz`・`/ipfs/`・`/thumb/`・`/api/upload_image`・`/esplora/*`・`/v2/bitcoin/*`（Monacoin のチェーンのデータだけ）・`/v2/`（core の情報）・`asset=MONA` の `/v2/addresses/<address>/compose/send`（MONA だけの送金の組み立て）、`OPTIONS`。パスは正規化してから判定します。
 - JSON-RPC のメソッド: `is_ready`・`get_chain_block_height`・`get_chain_address_info`・`get_chain_txns_status`・`get_optimal_fee_per_kb`・`get_pubkey_for_address`・`get_script_pub_key`・`get_insight_block_info`・`broadcast_tx`（Monacoin Core・addrindex・core の `/v2/bitcoin/*` だけを読む）。
 
-`v9_guard` の中身: `status`（`checking`・`ok`・`lagging`・`unreachable`・`mismatch`）、`blocking`、`reason`、`v9_height`・`v11_height`、`matched_height`（一致を確かめた最後のブロック）、`last_match_at`・`since`・`checked_at`（UNIX 秒）、`mismatch`（違ったブロックと両方のハッシュ）。
+`v9_guard` の中身: `status`（`checking`・`ok`・`lagging`・`behind`・`core_unreachable`・`unreachable`・`mismatch`）、`blocking`、`reason`、`v9_height`・`v11_height`、`matched_height`（一致を確かめた最後のブロック）、`last_match_at`・`since`・`checked_at`（UNIX 秒）、`mismatch`（違ったブロックと両方のハッシュ）。
+
+### 1-5. Monacoin Core の接続が無いとき
+
+Monacoin Core は、接続が 0 でも取引を自分の mempool に入れて txid を返します（ネットワークには届かず、後から自動で再配信もされません）。そのため、`addrindex` が 10 秒ごとに記録する接続数が `MB_MIN_PEERS`（既定 1。regtest は 0＝確かめない）より少ない間は、取引の送信を断ります。
+
+- `broadcast_tx`: HTTP 200、`error.code` -32000、`Monacoin Core has no connection to the network, so the transaction was not sent. …`
+- `POST /v2/bitcoin/transactions`: HTTP 503 と `{"error":"…"}`（同じ文、`retry-after: 60`）。
+
+接続数が分からないとき（`addrindex` が動いていない、記録が 1 分より古い）は断りません。
 
 ## 2. JSON-RPC（`POST /api`）
 
@@ -525,10 +536,18 @@ counterblock の `GET /_api` と同じキーです。
 | `counterblock_cur_block`・`counterblock_last_processed_block` | 取り込んだ最後のブロック（`block_hash`・`block_index`）  |
 | `*_check_elapsed`                                             | 確認にかかった秒                                         |
 | `v9_guard`                                                    | v9 との照合の状態（`MB_V9_URL` を設定したときだけ。1-4） |
+| `monacoin_peers`                                              | Monacoin Core の接続数（分かるときだけ。1-5）            |
 
 HTTP は正常なら 200、core に届かなければ 500（`ERROR` キー付き）、追いついていなければ 510・511（counterblock と同じ）。v9 との照合で止めているときは 503（`ERROR` は `v9_reference_<status>`。1-4）。
 
-`GET /healthz` は追いついていれば `Healthy`（200）、そうでなければ `Unhealthy`（503）。
+`GET /healthz` は正常なら `Healthy`（200）、次のどれかなら `Unhealthy`（503）。理由は `x-monapablock-unhealthy` ヘッダーに入ります。
+
+| 理由            | 内容                                                                                          |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| `not_caught_up` | `index` か core が追いついていない                                                            |
+| `no_peers`      | Monacoin Core の接続数が `MB_MIN_PEERS` より少ない（1-5）                                     |
+| `stale_tip`     | 最後のブロックの時刻が `MB_TIP_MAX_AGE_MIN`（mainnet の既定 60 分、ほかは 0＝見ない）より古い |
+| `behind_v9`     | v9 より遅れていて台帳の API を止めている（1-4 の `behind`）                                   |
 
 ## 4. API v2 の proxy（`/v2/*`）
 

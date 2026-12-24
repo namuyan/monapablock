@@ -25,11 +25,22 @@ import { UPLOAD_PATH } from "./upload.ts";
  *   counts once it is seen in MB_V9_MISMATCH_CHECKS (3) checks in a row over at least
  *   MB_V9_MISMATCH_MIN (5) minutes (a public v9 node sometimes answers wrongly for a minute or
  *   two), and the guard lifts by itself once the blocks match again.
+ * - v11 has to keep up as well: when its Monacoin Core loses the network, v11 stops at an old block
+ *   whose hashes still match, and everything on this server agrees with that height. Only v9's
+ *   height shows it, so v11 more than LAG_TOLERANCE_BLOCKS behind for MB_V9_BEHIND_GRACE_MIN (15)
+ *   minutes stops the APIs too, and so does core not answering the check for that long.
  * - The check runs once (in the cluster primary, or in the only process) and its state is sent
  *   to the API workers.
  */
 
-export type GuardStatus = "checking" | "ok" | "lagging" | "unreachable" | "mismatch";
+export type GuardStatus =
+  | "checking"
+  | "ok"
+  | "lagging"
+  | "behind"
+  | "core_unreachable"
+  | "unreachable"
+  | "mismatch";
 
 export interface GuardMismatch {
   block_index: number;
@@ -73,7 +84,7 @@ export function isGuardMessage(m: unknown): m is GuardMessage {
   );
 }
 
-/** v9 a few blocks behind v11 is normal (each side parses a new block when it sees it). */
+/** One side a few blocks behind the other is normal (each side parses a new block when it sees it). */
 export const LAG_TOLERANCE_BLOCKS = 3;
 
 /** API v2: composing a send of MONA only builds a Monacoin transaction (no ledger is read). */
@@ -191,6 +202,7 @@ export interface CheckerOptions {
   depth: number;
   errorGraceMs: number;
   lagGraceMs: number;
+  behindGraceMs: number;
   /** A mismatch stops the APIs once seen in this many checks in a row (failed checks do not break the run)… */
   mismatchChecks: number;
   /** …that span at least this long. */
@@ -209,6 +221,8 @@ export class V9Checker {
   private s: GuardState;
   private errorSince: number | null = null;
   private lagSince: number | null = null;
+  private behindSince: number | null = null;
+  private coreErrorSince: number | null = null;
   /** Checks in a row that saw a mismatch, and when the first of them ran. */
   private mismatchRun = 0;
   private mismatchSince: number | null = null;
@@ -289,9 +303,7 @@ export class V9Checker {
       if (!last) throw new Error("no block");
       h11 = Number(last.block_index);
     } catch (e) {
-      // core's own trouble shows elsewhere (525, /healthz); nothing to compare now
-      this.o.log.debug({ err: (e as Error).message }, "v9 guard: v11 tip unavailable");
-      return this.s;
+      return this.coreUnreachable(now, (e as Error).message);
     }
 
     let h9: number;
@@ -319,11 +331,11 @@ export class V9Checker {
       });
       v11 = new Map((rows ?? []).map((b) => [Number(b.block_index), b]));
     } catch (e) {
-      this.o.log.debug({ err: (e as Error).message }, "v9 guard: v11 blocks unavailable");
-      return this.s;
+      return this.coreUnreachable(now, (e as Error).message);
     }
 
     this.errorSince = null;
+    this.coreErrorSince = null;
     let compared = 0;
     let matched: number | null = null;
     let mismatch: GuardMismatch | null = null;
@@ -375,6 +387,12 @@ export class V9Checker {
         ? {}
         : { matchedHeight: Math.max(matched, this.s.matchedHeight ?? 0), lastMatchAt: now };
 
+    if (h11 < h9 - LAG_TOLERANCE_BLOCKS) {
+      this.lagSince = null;
+      return this.update({ ...heights, ...progress, ...this.behind(now, h9, h11) });
+    }
+    this.behindSince = null;
+
     if (compared === 0 || h9 < h11 - LAG_TOLERANCE_BLOCKS) {
       this.lagSince ??= now;
       const reason =
@@ -403,11 +421,43 @@ export class V9Checker {
     });
   }
 
+  private behind(now: number, h9: number, h11: number): Partial<GuardState> {
+    this.behindSince ??= now;
+    return {
+      status: "behind",
+      blocking: now - this.behindSince >= this.o.behindGraceMs,
+      reason: `v11 is ${h9 - h11} blocks behind v9 (v9 ${h9}, v11 ${h11})`,
+      since: this.behindSince,
+      mismatch: null,
+    };
+  }
+
+  private coreUnreachable(now: number, err: string): GuardState {
+    this.coreErrorSince ??= now;
+    this.o.log.debug({ err }, "v9 guard: v11 check failed");
+    if (this.s.status === "mismatch") return this.update({});
+    return this.update({
+      status: "core_unreachable",
+      // what already stopped the APIs is not over because core went away
+      blocking: this.s.blocking || now - this.coreErrorSince >= this.o.behindGraceMs,
+      reason: `v11 cannot be checked: ${err}`,
+      since: this.coreErrorSince,
+      mismatch: null,
+    });
+  }
+
   private unreachable(now: number, err: string, h11: number): GuardState {
     this.errorSince ??= now;
+    this.coreErrorSince = null;
     this.o.log.debug({ err }, "v9 guard: v9 check failed");
     // a confirmed mismatch stays until a check shows the blocks match again
     if (this.s.status === "mismatch") return this.update({ v11Height: h11, reason: this.s.reason });
+    // neither is v11 being behind, until it reaches the height v9 last had
+    const h9 = this.s.v9Height;
+    if (this.behindSince !== null && h9 !== null && h11 < h9 - LAG_TOLERANCE_BLOCKS) {
+      return this.update({ v11Height: h11, ...this.behind(now, h9, h11) });
+    }
+    this.behindSince = null;
     return this.update({
       v11Height: h11,
       status: "unreachable",
@@ -441,6 +491,7 @@ export function startV9Guard(
     depth: config.v9Depth,
     errorGraceMs: config.v9ErrorGraceMs,
     lagGraceMs: config.v9LagGraceMs,
+    behindGraceMs: config.v9BehindGraceMs,
     mismatchChecks: config.v9MismatchChecks,
     mismatchMinMs: config.v9MismatchMinMs,
     timeoutMs: config.upstreamTimeoutMs,
@@ -459,6 +510,7 @@ export function startV9Guard(
       intervalMs: config.v9IntervalMs,
       errorGraceMin: config.v9ErrorGraceMs / 60_000,
       lagGraceMin: config.v9LagGraceMs / 60_000,
+      behindGraceMin: config.v9BehindGraceMs / 60_000,
     },
     "v9 guard: comparing ledger_hash and txlist_hash with v9",
   );

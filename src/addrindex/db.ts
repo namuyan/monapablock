@@ -161,6 +161,7 @@ export class AddrReader {
   private readonly historyStmt;
   private readonly pubkeyStmt;
   private readonly blockStmt;
+  private readonly peersStmt;
   private readonly mempool: {
     seq: Database.Statement;
     outs: Database.Statement;
@@ -184,6 +185,7 @@ export class AddrReader {
     );
     this.pubkeyStmt = db.prepare("SELECT pubkey FROM pubkeys WHERE script_key = ?");
     this.blockStmt = db.prepare("SELECT hash, time FROM blocks WHERE height = ?");
+    this.peersStmt = db.prepare("SELECT value FROM meta WHERE key = 'peers'");
     this.mempool = {
       seq: db.prepare("SELECT value FROM meta WHERE key = 'mempool_seq'"),
       outs: db
@@ -224,6 +226,12 @@ export class AddrReader {
   mempoolSeq(): string {
     const r = this.mempool.seq.get() as { value: string } | undefined;
     return r?.value ?? "0";
+  }
+
+  /** Monacoin Core's connections as last recorded by addrindex (`at`: ms since the epoch). */
+  peers(): { connections: number; at: number } | null {
+    const r = this.peersStmt.get() as { value: string } | undefined;
+    return r ? (JSON.parse(r.value) as { connections: number; at: number }) : null;
   }
 
   tip(): AddrTip | null {

@@ -55,6 +55,9 @@ interface UtxoRow {
   height: number;
 }
 
+/** How often Monacoin Core is asked for its number of connections. */
+export const PEERS_INTERVAL_MS = 10_000;
+
 /**
  * Builds addrindex.db from Monacoin Core (getblockhash / getblock verbosity 0 in
  * JSON-RPC batches), from the genesis block:
@@ -71,6 +74,9 @@ export class AddrIndexer {
   private readonly stmt;
   /** Monacoin Core's height at the last step (for the progress log). */
   private chainHeight: number | null = null;
+  /** Monacoin Core's connections at the last check, and when that was. */
+  private peers: number | null = null;
+  private peersAt = Number.NEGATIVE_INFINITY;
   /** txids in the mempool mirror (kept in memory; blocks skip its cleanup while empty). */
   private readonly mempoolKnown = new Set<string>();
 
@@ -430,6 +436,29 @@ export class AddrIndexer {
     }
   }
 
+  /**
+   * Record Monacoin Core's number of connections (at most every PEERS_INTERVAL_MS) for serve,
+   * which has no RPC of its own. A failure is only logged: the old record goes stale.
+   */
+  async syncPeers(now = Date.now()): Promise<void> {
+    if (now - this.peersAt < PEERS_INTERVAL_MS) return;
+    this.peersAt = now;
+    try {
+      const info = await this.rpc.call<{ connections?: unknown }>("getnetworkinfo", []);
+      const connections = Number(info?.connections);
+      if (!Number.isInteger(connections)) throw new Error("no connections in getnetworkinfo");
+      this.stmt.setMeta.run("peers", JSON.stringify({ connections, at: now }));
+      if (connections === 0 && this.peers !== 0) {
+        this.log.warn("Monacoin Core has no peers: no new blocks, and nothing it sends gets out");
+      } else if (connections > 0 && this.peers === 0) {
+        this.log.info({ connections }, "Monacoin Core has peers again");
+      }
+      this.peers = connections;
+    } catch (e) {
+      this.log.warn({ err: (e as Error).message }, "getnetworkinfo failed");
+    }
+  }
+
   async run(signal: AbortSignal): Promise<void> {
     let delay = 1000;
     for (;;) {
@@ -450,6 +479,7 @@ export class AddrIndexer {
     let wasSyncing = false;
     while (!signal.aborted) {
       try {
+        await this.syncPeers();
         const n = await this.step();
         delay = 1000;
         since += n;
@@ -465,6 +495,7 @@ export class AddrIndexer {
             {
               height,
               chainHeight: this.chainHeight,
+              peers: this.peers,
               walMb: this.walMb(),
               ...memoryMb(),
               blocksPerSec: Math.round(rate),
