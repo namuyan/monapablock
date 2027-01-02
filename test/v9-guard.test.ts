@@ -5,6 +5,7 @@ import {
   type GuardState,
   isGuardExempt,
   LAG_TOLERANCE_BLOCKS,
+  V9_NOTICE_MS,
   V9Checker,
 } from "../src/api/v9-guard.ts";
 import type { CoreClient } from "../src/core-client/client.ts";
@@ -37,6 +38,7 @@ function fixture() {
     v11: chain(H, 100),
     v9: chain(H),
     v9Down: false,
+    v9Status: 200,
     v11Down: false,
     now: 1_000_000,
     v9Calls: [] as string[],
@@ -57,6 +59,7 @@ function fixture() {
     const req = JSON.parse(String(init?.body));
     w.v9Calls.push(req.params.method);
     if (w.v9Down) throw new Error("connect ECONNREFUSED");
+    if (w.v9Status !== 200) return new Response("", { status: w.v9Status });
     let result: unknown;
     if (req.params.method === "get_running_info") {
       result = { last_block: w.v9[w.v9.length - 1] ?? null };
@@ -155,10 +158,13 @@ describe("V9Checker", () => {
     await checker.check();
     w.v9Down = true;
     let s = await checker.check();
+    assert.equal(s.status, "ok", "a moment is not shown");
+    w.now += V9_NOTICE_MS;
+    s = await checker.check();
     assert.equal(s.status, "unreachable");
     assert.equal(s.blocking, false);
     assert.match(String(s.reason), /ECONNREFUSED/);
-    w.now += 59 * MIN;
+    w.now += 59 * MIN - V9_NOTICE_MS;
     assert.equal((await checker.check()).blocking, false);
     w.now += 1 * MIN;
     s = await checker.check();
@@ -175,11 +181,15 @@ describe("V9Checker", () => {
     assert.equal((await checker.check()).status, "ok");
     w.v9 = chain(H - 50);
     let s = await checker.check();
+    assert.equal(s.status, "ok", "a moment is not shown");
+    assert.equal(s.lastMatchAt, w.now, "the blocks v9 has are still compared");
+    w.now += V9_NOTICE_MS;
+    s = await checker.check();
     assert.equal(s.status, "lagging");
     assert.equal(s.blocking, false);
     assert.equal(s.lastMatchAt, w.now, "the blocks v9 has are still compared");
     assert.equal(s.matchedHeight, H - LAG_TOLERANCE_BLOCKS, "the highest match is kept");
-    w.now += 240 * MIN;
+    w.now += 240 * MIN - V9_NOTICE_MS;
     s = await checker.check();
     assert.equal(s.blocking, true);
     assert.match(String(s.reason), /50 blocks behind/);
@@ -188,6 +198,8 @@ describe("V9Checker", () => {
   it("waits while the block hashes differ (reorganization), and compares the blocks again", async () => {
     const { w, checker } = fixture();
     w.v9 = chain(H, 20, "other");
+    await checker.check();
+    w.now += V9_NOTICE_MS;
     let s = await checker.check();
     assert.equal(s.status, "lagging");
     assert.equal(s.blocking, false);
@@ -286,6 +298,28 @@ describe("V9Checker", () => {
     const s = await checker.check();
     assert.equal(s.status, "mismatch");
     assert.equal(s.blocking, true);
+  });
+
+  it("does not show a moment of v9 answering 525 (busy, blocks in a row), and adds no checks", async () => {
+    const { w, checker } = fixture();
+    await checker.check();
+    w.v9Status = 525;
+    w.now += 1.5 * MIN;
+    let s = await checker.check();
+    assert.equal(s.status, "ok");
+    assert.equal(checker.coreFailing(), false, "checked again after the usual interval");
+    w.v9Status = 200;
+    w.now += 1.5 * MIN;
+    s = await checker.check();
+    assert.equal(s.status, "ok");
+    assert.equal(s.blocking, false);
+    // a 525 that lasts is shown, and the error grace counts from its first sight
+    w.v9Status = 525;
+    await checker.check();
+    w.now += V9_NOTICE_MS;
+    s = await checker.check();
+    assert.equal(s.status, "unreachable");
+    assert.match(String(s.reason), /525/);
   });
 
   it("compares up to v11's tip when v9 is ahead", async () => {

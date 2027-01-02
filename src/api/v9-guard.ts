@@ -95,6 +95,15 @@ export const LAG_TOLERANCE_BLOCKS = 3;
 export const CORE_RETRY_MS = 15_000;
 export const CORE_NOTICE_MS = 3 * 60_000;
 
+/**
+ * The public v9 node is slow at busy times: it reaches a new block about 10 s after us and
+ * answers 525 (not caught up) for a moment when blocks come in a row. An error from v9, or v9
+ * more than LAG_TOLERANCE_BLOCKS behind, is shown only once it lasts this long; until then the
+ * last state stays (the graces that stop the APIs still count from the first sight). No extra
+ * checks are made, so as not to add to v9's load.
+ */
+export const V9_NOTICE_MS = 5 * 60_000;
+
 /** API v2: composing a send of MONA only builds a Monacoin transaction (no ledger is read). */
 const MONA_SEND_COMPOSE = /^\/v2\/addresses\/[^/]+\/compose\/send$/;
 
@@ -408,6 +417,10 @@ export class V9Checker {
 
     if (compared === 0 || h9 < h11 - LAG_TOLERANCE_BLOCKS) {
       this.lagSince ??= now;
+      // a moment (v9 busy, blocks in a row, a reorganization) is not shown
+      if (!this.s.blocking && now - this.lagSince < V9_NOTICE_MS) {
+        return this.update({ ...heights, ...progress });
+      }
       const reason =
         compared === 0
           ? `no block to compare: v9 and v11 have different block hashes (v9 ${h9}, v11 ${h11})`
@@ -473,6 +486,8 @@ export class V9Checker {
       return this.update({ v11Height: h11, ...this.behind(now, h9, h11) });
     }
     this.behindSince = null;
+    // a moment (v9 busy: 525, 5xx, a timeout) is not shown; keep the last state
+    if (now - this.errorSince < V9_NOTICE_MS) return this.update({ v11Height: h11 });
     return this.update({
       v11Height: h11,
       status: "unreachable",
